@@ -383,7 +383,10 @@ async function startSocket() {
         reconnectAttemptCount++;
         const delayMs = calculateReconnectDelay(statusCode, reconnectAttemptCount);
 
-        logger.warn(
+        const reconnectLog =
+          cls.reason === "client_version_rejected" ? logger.error : logger.warn;
+        reconnectLog.call(
+          logger,
           {
             statusCode: cls.statusCode,
             reason: cls.reason,

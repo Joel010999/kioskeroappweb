@@ -1,6 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
-import { DisconnectReason } from "@whiskeysockets/baileys";
+import makeWASocket, {
+  DisconnectReason,
+  DEFAULT_CONNECTION_CONFIG,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
+} from "@whiskeysockets/baileys";
 import {
   extractMessageText,
   extractSenderPhone,
@@ -24,6 +29,8 @@ vi.mock("@whiskeysockets/baileys", async (importOriginal) => {
   return {
     ...actual,
     default: vi.fn().mockImplementation(() => mockSocket),
+    fetchLatestWaWebVersion: vi.fn().mockRejectedValue(new Error("no network in unit test")),
+    fetchLatestBaileysVersion: vi.fn().mockRejectedValue(new Error("no network in unit test")),
   };
 });
 
@@ -400,3 +407,59 @@ describe("Baileys Worker Lifecycle & Event Handling", () => {
   });
 });
 
+describe("WA Web version resolution & client_version_rejected classification", () => {
+  const mockFetchWaWeb = fetchLatestWaWebVersion as unknown as ReturnType<typeof vi.fn>;
+  const mockFetchRepo = fetchLatestBaileysVersion as unknown as ReturnType<typeof vi.fn>;
+  const originalEnv2 = process.env.WHATSAPP_SESSION_ENCRYPTION_KEY;
+
+  beforeEach(() => {
+    process.env.WHATSAPP_SESSION_ENCRYPTION_KEY = "test-secret-key-32-bytes-long-12345678";
+    clearMemoryAuthStateStore();
+    mockEv.removeAllListeners();
+    vi.clearAllMocks();
+    mockFetchWaWeb.mockRejectedValue(new Error("no network in unit test"));
+    mockFetchRepo.mockRejectedValue(new Error("no network in unit test"));
+  });
+
+  afterEach(() => {
+    process.env.WHATSAPP_SESSION_ENCRYPTION_KEY = originalEnv2;
+  });
+
+  it("uses live WA Web version when fetchLatestWaWebVersion succeeds", async () => {
+    mockFetchWaWeb.mockResolvedValue({ version: [2, 3000, 1], isLatest: true });
+    const worker = await startBaileysWorker({});
+    expect(makeWASocket).toHaveBeenCalledWith(
+      expect.objectContaining({ version: [2, 3000, 1] })
+    );
+    await worker.stop();
+  });
+
+  it("falls back to Baileys repo version when WA Web fetch fails", async () => {
+    mockFetchWaWeb.mockRejectedValue(new Error("offline"));
+    mockFetchRepo.mockResolvedValue({ version: [2, 3000, 2], isLatest: true });
+    const worker = await startBaileysWorker({});
+    expect(makeWASocket).toHaveBeenCalledWith(
+      expect.objectContaining({ version: [2, 3000, 2] })
+    );
+    await worker.stop();
+  });
+
+  it("falls back to bundled version without throwing when both fetches fail", async () => {
+    mockFetchWaWeb.mockRejectedValue(new Error("offline"));
+    mockFetchRepo.mockRejectedValue(new Error("offline"));
+    const worker = await startBaileysWorker({});
+    expect(makeWASocket).toHaveBeenCalledWith(
+      expect.objectContaining({ version: DEFAULT_CONNECTION_CONFIG.version })
+    );
+    await worker.stop();
+  });
+
+  it("classifies status 405 as recoverable client_version_rejected", () => {
+    const c405 = classifyDisconnectReason(405);
+    expect(c405.reason).toBe("client_version_rejected");
+    expect(c405.isRecoverable).toBe(true);
+    expect(c405.isLoggedOut).toBe(false);
+    expect(c405.isConflict).toBe(false);
+    expect(c405.isRestartRequired).toBe(false);
+  });
+});

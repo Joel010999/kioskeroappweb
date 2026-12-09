@@ -1,9 +1,13 @@
 import makeWASocket, {
   Browsers,
+  DEFAULT_CONNECTION_CONFIG,
   DisconnectReason,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   jidNormalizedUser,
   type WASocket,
   type WAMessage,
+  type WAVersion,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import { initPostgresAuthState, saveEncryptedPairingCode, clearEncryptedPairingCode } from "./auth-state";
@@ -115,6 +119,18 @@ export function classifyDisconnectReason(
       isConflict: false,
       isRestartRequired: false,
       description: "Session data sync issue or unexpected server stream error (status 500).",
+    };
+  }
+
+  if (statusCode === 405) {
+    return {
+      statusCode,
+      reason: "client_version_rejected",
+      isRecoverable: true,
+      isLoggedOut: false,
+      isConflict: false,
+      isRestartRequired: false,
+      description: "WhatsApp rejected the client version (status 405). The live WA Web version will be re-resolved on reconnect.",
     };
   }
 
@@ -289,6 +305,47 @@ export function extractSenderPhone(msg: WAMessage | string | null | undefined): 
 }
 
 /**
+ * Resolves the WhatsApp Web client version, preferring the live version served by
+ * WhatsApp Web itself, falling back to the Baileys repo listing, then to the
+ * version bundled with the installed Baileys package. Never throws.
+ */
+export async function resolveWaWebVersion(
+  logger: pino.Logger
+): Promise<{ version: WAVersion; source: "WA_WEB" | "BAILEYS_REPO" | "BUNDLED" }> {
+  try {
+    const { version, isLatest } = await fetchLatestWaWebVersion({
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (isLatest) {
+      logger.info({ version: version.join("."), source: "WA_WEB" }, "[WHATSAPP BOT] Using WhatsApp Web version resolved live from WhatsApp Web.");
+      return { version, source: "WA_WEB" };
+    }
+  } catch {
+    // fall through to repo fetch
+  }
+
+  try {
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("timeout")), 10_000)
+    );
+    const { version, isLatest } = await Promise.race([fetchLatestBaileysVersion(), timeout]);
+    if (isLatest) {
+      logger.info({ version: version.join("."), source: "BAILEYS_REPO" }, "[WHATSAPP BOT] Using WhatsApp Web version resolved from Baileys repository.");
+      return { version, source: "BAILEYS_REPO" };
+    }
+  } catch {
+    // fall through to bundled
+  }
+
+  const bundled = DEFAULT_CONNECTION_CONFIG.version as WAVersion;
+  logger.warn(
+    { version: bundled.join("."), source: "BUNDLED" },
+    "[WHATSAPP BOT] Could not resolve live WhatsApp Web version; falling back to bundled version, which may be rejected."
+  );
+  return { version: bundled, source: "BUNDLED" };
+}
+
+/**
  * Creates and manages a Baileys WhatsApp WebSocket connection.
  */
 export async function startBaileysWorker(
@@ -306,8 +363,11 @@ export async function startBaileysWorker(
 
   let isStopping = false;
 
+  const { version: waWebVersion } = await resolveWaWebVersion(logger);
+
   const sock = makeWASocket({
     auth: state,
+    version: waWebVersion,
     logger,
     browser: Browsers.ubuntu("Chrome"),
     printQRInTerminal: false,
