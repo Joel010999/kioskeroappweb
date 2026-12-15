@@ -99,3 +99,36 @@ describe("POST /api/replenishment/weekly/confirm – idempotency_token validatio
     );
   });
 });
+
+describe("POST /api/replenishment/weekly/confirm – existing weekly order conflict", () => {
+  it("returns 409 ORDER_ALREADY_EXISTS when another order already covers the week", async () => {
+    mockConfirm.mockResolvedValueOnce({ id: 77, created: false, conflict: "EXISTING_WEEKLY_ORDER" });
+    const response = await POST(
+      makeRequest({
+        branch_id: 2,
+        planning_date: "2026-09-27",
+        items: [{ article_id: 100, requested_quantity: 10 }],
+        idempotency_token: "tok",
+      }),
+    );
+    expect(response.status).toBe(409);
+    const body = await response.json();
+    expect(body.error).toBe("ORDER_ALREADY_EXISTS");
+    expect(body.order_id).toBe(77);
+  });
+
+  it("keeps 200 for an idempotent retry of the same confirmation", async () => {
+    mockConfirm.mockResolvedValueOnce({ id: 77, created: false });
+    const response = await POST(
+      makeRequest({
+        branch_id: 2,
+        planning_date: "2026-09-27",
+        items: [{ article_id: 100, requested_quantity: 10 }],
+        idempotency_token: "tok",
+      }),
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.created).toBe(false);
+  });
+});

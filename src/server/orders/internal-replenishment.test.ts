@@ -153,9 +153,16 @@ describe("confirmInternalReplenishment – idempotency token", () => {
     async (_status, id) => {
       setupQuery({ activeHit: id });
       const result = await confirmInternalReplenishment(baseInput);
-      expect(result).toEqual({ id: Number(id), created: false });
+      expect(result).toEqual({ id: Number(id), created: false, conflict: "EXISTING_WEEKLY_ORDER" });
     },
   );
+
+  it("does not mark an idempotency retry as a conflict", async () => {
+    setupQuery({ idempotencyHit: "99" });
+    const result = await confirmInternalReplenishment(baseInput);
+    expect(result).toEqual({ id: 99, created: false });
+    expect(result).not.toHaveProperty("conflict");
+  });
 
   // ⑨ Two articles → same consolidated order
   it("consolidates two articles into one order", async () => {

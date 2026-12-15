@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { confirmInternalReplenishment } from "@/server/orders/internal-replenishment";
 import { RequestValidationError, parseOptionalCalendarDate, parseOptionalPositiveInteger } from "@/server/validation/request";
 import { apiResponse } from "../../../dashboard/_shared";
@@ -34,5 +35,16 @@ export async function POST(request: Request) { return apiResponse(async () => {
     const row = await query<{ order_number: string }>("SELECT order_number FROM orders WHERE id=$1", [result.id]);
     if (row?.rows?.[0]?.order_number) orderNumber = Number(row.rows[0].order_number);
   } catch {}
+  if ("conflict" in result && result.conflict === "EXISTING_WEEKLY_ORDER") {
+    return NextResponse.json(
+      {
+        error: "ORDER_ALREADY_EXISTS",
+        message: "Ya existe una solicitud activa para esta semana. Los productos no se agregaron.",
+        order_id: result.id,
+        order_number: orderNumber,
+      },
+      { status: 409 },
+    );
+  }
   return { ...result, order_number: orderNumber };
 }); }

@@ -876,8 +876,38 @@ export function ReplenishmentReviewClient({
         }),
       });
       const result = await response.json();
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 409 && result.error === "ORDER_ALREADY_EXISTS") {
+          setExistingOrder({
+            id: Number(result.order_id),
+            orderNumber: Number(result.order_number ?? result.order_id),
+            branchId,
+            planningDate,
+          });
+          setShowConfirmModal(false);
+          setError(
+            `Ya existe una solicitud activa para esta semana (#${result.order_number ?? result.order_id}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
+          );
+          return;
+        }
         throw new Error(result.error || "No pudimos confirmar la solicitud.");
+      }
+      if (result.created === false) {
+        // El servidor no creó ni agregó nada (reintento idempotente o pedido
+        // de la semana ya existente): conservar las cantidades ingresadas.
+        const existingId = Number(result.id);
+        setExistingOrder({
+          id: existingId,
+          orderNumber: Number(result.order_number ?? existingId),
+          branchId,
+          planningDate,
+        });
+        setShowConfirmModal(false);
+        setError(
+          `Ya existe una solicitud activa para esta semana (#${result.order_number ?? existingId}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
+        );
+        return;
+      }
       const returnedOrderNumber = result.order_number ?? result.id;
       const returnedId = result.id;
       setConfirmedOrder(returnedOrderNumber);
@@ -1271,7 +1301,7 @@ export function ReplenishmentReviewClient({
           {currentExistingOrder && (
             <Link
               className="order-primary"
-              href={`/orders/${currentExistingOrder.orderNumber}`}
+              href={`/orders/${currentExistingOrder.id}`}
             >
               Solicitud existente #{currentExistingOrder.orderNumber}
             </Link>
