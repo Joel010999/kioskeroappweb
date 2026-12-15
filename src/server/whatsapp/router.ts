@@ -50,12 +50,27 @@ export function buildPeriod(fromStr: string, toStr: string): Period {
 }
 
 /**
+ * Current calendar date in America/Argentina/Buenos_Aires as a UTC-noon Date,
+ * so the UTC getters used in period resolution reflect the user's local day.
+ */
+export function argentinaReferenceDate(now: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(now);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day"), 12, 0, 0));
+}
+
+/**
  * Resolves date periods based on natural language expressions.
- * Defaults reference date to current system date (2026-10-18).
+ * Defaults reference date to the current date in Argentina.
  */
 export function resolvePeriodFromText(
   text: string,
-  referenceDate: Date = new Date("2026-10-18T12:00:00.000Z")
+  referenceDate: Date = argentinaReferenceDate()
 ): { period?: Period; periodType?: ParsedSlots["periodType"]; label?: string } {
   const clean = cleanText(text);
 
