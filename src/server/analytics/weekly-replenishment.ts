@@ -257,25 +257,17 @@ function buildWeeklyReplenishmentQuery(params: {
     ), sales AS (
       SELECT btrim(m.idarti)::integer AS article_id, date_trunc('week', m.fedepo::timestamp)::date AS week_start, SUM(m.cantidad) AS quantity
       FROM stock_movements_raw m
-      CROSS JOIN analysis_window w
       ${cutoffJoin}
       WHERE m.organization_id = $2 AND m.source_id = $3 AND m.branch_id = $4
         AND btrim(m.idarti) ~ '^[0-9]+$'
         AND btrim(m.idarti)::integer IN (SELECT cp.article_id FROM catalog_products cp)
         AND TRIM(m.tipomov) = 'VT' AND TRIM(m.codcom) IN ('TICK', 'PRES', 'FACV')
-        AND ((m.fedepo::timestamp >= w.from_date AND m.fedepo::timestamp < w.to_date) OR (m.fedepo::timestamp >= w.yoy_from_date AND m.fedepo::timestamp < w.yoy_to_date))
+        -- fedepo es texto ISO 8601 de longitud uniforme (verificado en producción): la comparación
+        -- como texto es cronológicamente equivalente. Las subconsultas escalares se evalúan una
+        -- sola vez (initplan) y permiten a Postgres usar el índice btree de fedepo.
+        AND ((m.fedepo >= (SELECT from_date::text FROM analysis_window) AND m.fedepo < (SELECT to_date::text FROM analysis_window)) OR (m.fedepo >= (SELECT yoy_from_date::text FROM analysis_window) AND m.fedepo < (SELECT yoy_to_date::text FROM analysis_window)))
         ${cutoffSalesFilter}
       GROUP BY 1, 2
-    ), active_articles AS (
-      SELECT DISTINCT btrim(m.idarti)::integer AS article_id
-      FROM stock_movements_raw m
-      CROSS JOIN analysis_window w
-      ${cutoffJoin}
-      WHERE m.organization_id = $2 AND m.source_id = $3 AND m.branch_id = $4
-        AND btrim(m.idarti) ~ '^[0-9]+$'
-        AND btrim(m.idarti)::integer IN (SELECT cp.article_id FROM catalog_products cp)
-        AND TRIM(m.tipomov) = 'VT' AND TRIM(m.codcom) IN ('TICK', 'PRES', 'FACV') AND m.fedepo::timestamp < w.to_date
-        ${cutoffSalesFilter}
     ), weeks AS (
       SELECT generate_series(w.from_date, w.to_date - interval '1 week', interval '1 week')::date AS week_start FROM analysis_window w
     ), yoy_weeks AS (
@@ -290,42 +282,56 @@ function buildWeeklyReplenishmentQuery(params: {
       WHERE organization_id = $2 AND source_id = $5 AND branch_id = ${DEPOT_BRANCH_ID}
         AND article_id IN (SELECT cp.article_id FROM catalog_products cp)
       GROUP BY article_id
-    )${baseStockCte}${cutoffsCte}${ordersCtes}, current_metrics AS (
-      SELECT a.article_id, COUNT(*) FILTER (WHERE COALESCE(s.quantity, 0) > 0) AS active_weeks,
-        percentile_cont(.5) WITHIN GROUP (ORDER BY COALESCE(s.quantity, 0)) AS weekly_demand,
-        AVG(COALESCE(s.quantity, 0)) AS weekly_average, MAX(COALESCE(s.quantity, 0)) AS weekly_max, MIN(COALESCE(s.quantity, 0)) AS weekly_min
-      FROM active_articles a CROSS JOIN weeks w LEFT JOIN sales s ON s.article_id = a.article_id AND s.week_start = w.week_start
-      GROUP BY a.article_id
-    ), yoy_metrics AS (
-      SELECT a.article_id,
-        COUNT(*) FILTER (WHERE COALESCE(s.quantity, 0) > 0) AS yoy_active_weeks,
-        percentile_cont(.5) WITHIN GROUP (ORDER BY COALESCE(s.quantity, 0)) AS weekly_demand_yoy,
-        AVG(COALESCE(s.quantity, 0)) AS weekly_average_yoy,
-        MAX(COALESCE(s.quantity, 0)) AS weekly_max_yoy,
-        MIN(COALESCE(s.quantity, 0)) AS weekly_min_yoy
-      FROM active_articles a CROSS JOIN yoy_weeks w LEFT JOIN sales s ON s.article_id = a.article_id AND s.week_start = w.week_start
-      GROUP BY a.article_id
+    )${baseStockCte}${cutoffsCte}${ordersCtes}, metric_grid AS (
+      -- Grilla producto × semana solo para artículos con ventas en alguna de las dos ventanas.
+      -- Los artículos sin ventas en ninguna ventana no necesitan fila: el LEFT JOIN desde items_base
+      -- les asigna ceros, exactamente el mismo resultado que producía una fila de métricas en cero.
+      SELECT grid.article_id, grid.week_start, grid.is_yoy, COALESCE(s.quantity, 0) AS quantity
+      FROM (
+        SELECT sa.article_id, w.week_start, false AS is_yoy
+        FROM (SELECT DISTINCT article_id FROM sales) sa CROSS JOIN weeks w
+        UNION ALL
+        SELECT sa.article_id, yw.week_start, true AS is_yoy
+        FROM (SELECT DISTINCT article_id FROM sales) sa CROSS JOIN yoy_weeks yw
+      ) grid
+      LEFT JOIN sales s ON s.article_id = grid.article_id AND s.week_start = grid.week_start
+    ), metrics_agg AS (
+      -- Una sola pasada de agregación calcula la tupla completa de ambas ventanas,
+      -- en vez de un CTE por ventana unido con nested loop.
+      SELECT article_id,
+        COUNT(*) FILTER (WHERE quantity > 0 AND NOT is_yoy) AS active_weeks,
+        percentile_cont(.5) WITHIN GROUP (ORDER BY quantity) FILTER (WHERE NOT is_yoy) AS weekly_demand,
+        AVG(quantity) FILTER (WHERE NOT is_yoy) AS weekly_average,
+        MAX(quantity) FILTER (WHERE NOT is_yoy) AS weekly_max,
+        MIN(quantity) FILTER (WHERE NOT is_yoy) AS weekly_min,
+        COUNT(*) FILTER (WHERE quantity > 0 AND is_yoy) AS yoy_active_weeks,
+        percentile_cont(.5) WITHIN GROUP (ORDER BY quantity) FILTER (WHERE is_yoy) AS weekly_demand_yoy,
+        AVG(quantity) FILTER (WHERE is_yoy) AS weekly_average_yoy,
+        MAX(quantity) FILTER (WHERE is_yoy) AS weekly_max_yoy,
+        MIN(quantity) FILTER (WHERE is_yoy) AS weekly_min_yoy
+      FROM metric_grid
+      GROUP BY article_id
     ), metrics AS (
       SELECT
-        cm.article_id,
-        CASE WHEN COALESCE(ym.weekly_demand_yoy, 0) > cm.weekly_demand
-          THEN COALESCE(ym.yoy_active_weeks, 0)
-          ELSE cm.active_weeks
+        ma.article_id,
+        CASE WHEN COALESCE(ma.weekly_demand_yoy, 0) > ma.weekly_demand
+          THEN COALESCE(ma.yoy_active_weeks, 0)
+          ELSE ma.active_weeks
         END AS active_weeks,
-        GREATEST(cm.weekly_demand, COALESCE(ym.weekly_demand_yoy, 0)) AS weekly_demand,
-        CASE WHEN COALESCE(ym.weekly_demand_yoy, 0) > cm.weekly_demand
-          THEN COALESCE(ym.weekly_average_yoy, 0)
-          ELSE cm.weekly_average
+        GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0)) AS weekly_demand,
+        CASE WHEN COALESCE(ma.weekly_demand_yoy, 0) > ma.weekly_demand
+          THEN COALESCE(ma.weekly_average_yoy, 0)
+          ELSE ma.weekly_average
         END AS weekly_average,
-        CASE WHEN COALESCE(ym.weekly_demand_yoy, 0) > cm.weekly_demand
-          THEN COALESCE(ym.weekly_max_yoy, 0)
-          ELSE cm.weekly_max
+        CASE WHEN COALESCE(ma.weekly_demand_yoy, 0) > ma.weekly_demand
+          THEN COALESCE(ma.weekly_max_yoy, 0)
+          ELSE ma.weekly_max
         END AS weekly_max,
-        CASE WHEN COALESCE(ym.weekly_demand_yoy, 0) > cm.weekly_demand
-          THEN COALESCE(ym.weekly_min_yoy, 0)
-          ELSE cm.weekly_min
+        CASE WHEN COALESCE(ma.weekly_demand_yoy, 0) > ma.weekly_demand
+          THEN COALESCE(ma.weekly_min_yoy, 0)
+          ELSE ma.weekly_min
         END AS weekly_min
-      FROM current_metrics cm LEFT JOIN yoy_metrics ym ON ym.article_id = cm.article_id
+      FROM metrics_agg ma
     ), items_base AS (
       SELECT
         p.article_id,
