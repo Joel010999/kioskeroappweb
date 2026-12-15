@@ -2,6 +2,7 @@ import makeWASocket, {
   Browsers,
   DEFAULT_CONNECTION_CONFIG,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   jidNormalizedUser,
@@ -638,7 +639,27 @@ export async function startBaileysWorker(
         "[WHATSAPP BOT] Received incoming message payload"
       );
 
-      if (!textBody) {
+      // Mensajes de voz/audio: descargar para transcripción con IA en el processor
+      let audioBuffer: Buffer | undefined;
+      let audioMimetype: string | undefined;
+      const audioMsg = msg.message?.audioMessage;
+      if (!textBody && audioMsg) {
+        try {
+          const downloaded = await downloadMediaMessage(
+            msg,
+            "buffer",
+            {},
+            { logger, reuploadRequest: sock.updateMediaMessage },
+          );
+          audioBuffer = downloaded as Buffer;
+          audioMimetype = audioMsg.mimetype || "audio/ogg";
+          logger.info({ messageId, bytes: audioBuffer.length }, "[WHATSAPP BOT] Audio message downloaded for transcription");
+        } catch (err) {
+          logger.error({ messageId, err: err instanceof Error ? err.message : err }, "[WHATSAPP BOT] Failed to download audio message");
+        }
+      }
+
+      if (!textBody && !audioBuffer) {
         logger.warn({ messageId }, "[WHATSAPP BOT] Message has no text body. Skipping.");
         continue;
       }
@@ -658,6 +679,8 @@ export async function startBaileysWorker(
           senderPhone: effectivePhone,
           replyTo: remoteJid, // Always reply to the original conversation JID
           textBody,
+          audioBuffer,
+          audioMimetype,
           senderName,
           configuredAllowedEnv: config.allowedNumbersEnv,
           sendMessageFn: async (to, text) => sendMessage(to, text),

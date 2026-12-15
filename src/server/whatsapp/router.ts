@@ -1128,6 +1128,54 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
     };
   }
 
+  // 8b. EXPLICACIÓN DE SUGERENCIA (por qué el sistema sugiere pedir algo)
+  const asksWhy = /\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe)\b/.test(clean);
+  const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(clean);
+  if (asksWhy && mentionsSuggestionOrOrder) {
+    // Extracción dedicada: quitar las frases de pregunta/sugerencia, la sucursal y quedarse con el producto
+    let productText = clean
+      .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe)\b/g, " ")
+      .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
+      .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq)\b/g, " ")
+      .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
+      .replace(/\b\d+\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const extraction = extractProductSearch(text);
+    slots.articleId = extraction.articleId ?? slots.articleId;
+    slots.productSearch = extraction.articleId ? undefined : productText || undefined;
+    if (!slots.productSearch) {
+      return {
+        type: "EXPLAIN_SUGGESTION",
+        rawText: text,
+        slots: {
+          ...slots,
+          needsClarification: true,
+          clarificationType: "PRODUCT",
+          clarificationMessage:
+            "¿De qué producto querés que te explique la sugerencia? Decime el nombre (ej. *por qué sugiere baggio naranja*) o el código del artículo.",
+        },
+        confidence: 0.9,
+      };
+    }
+    if (branchInfo.target === "ALL" || branchInfo.target === "DEPOSITO") {
+      return {
+        type: "EXPLAIN_SUGGESTION",
+        rawText: text,
+        slots: {
+          ...slots,
+          needsClarification: true,
+          clarificationType: "BRANCH",
+          clarificationMessage:
+            "¿Para qué sucursal querés la explicación: *Centro* o *Jardín*? (La sugerencia de reposición se calcula por sucursal.)",
+          pendingIntentType: "EXPLAIN_SUGGESTION",
+        },
+        confidence: 0.9,
+      };
+    }
+    return { type: "EXPLAIN_SUGGESTION", rawText: text, slots, confidence: 0.9 };
+  }
+
   // 9. REPOSICIÓN SEMANAL (en texto plano)
   const isReplenishmentText =
     /\b(reposicion semanal|que productos hay que reponer|que hay que reponer|que tengo que reponer|necesitan reposicion|sugerencias de reposicion|sugerencia|a reponer|reponer|reposicion|que tengo que pedir|que tengo que pedirle|que falta reponer|lo que falta reponer|que pedir|que pedirle|falta pedir|falta pedirle|faltan pedir|faltan pedirle|lo de)\b/.test(clean) ||

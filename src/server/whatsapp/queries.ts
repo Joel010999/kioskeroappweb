@@ -1534,3 +1534,65 @@ export async function querySystemHealthStatus(branchId = 2) {
   const scope = await resolveScope(branchId);
   return getDataHealth(scope);
 }
+
+// ---- EXPLAIN_SUGGESTION: explicación del porqué de una sugerencia ----
+
+import { explainReplenishmentItem } from "@/server/analytics/explain-replenishment";
+import { cleanText } from "@/server/whatsapp/router";
+
+export async function queryExplainSuggestion(
+  params: { productSearch?: string; articleId?: number },
+  branchId: number,
+): Promise<
+  | { found: true; explanation: string; description: string }
+  | { found: false; reason: "NOT_IN_BRANCH_LIST" | "NOT_FOUND"; candidates?: Array<{ articleId: number; description: string }> }
+> {
+  const scope = await resolveScope(branchId);
+  const depotScope = await resolveScope(DEPOT_BRANCH_ID);
+  const planningDate = getNextPlanningSaturday(getServerTime());
+
+  const data = await getWeeklyReplenishment({
+    scope,
+    depotSourceId: depotScope.sourceId,
+    planningDate,
+    limit: 2000,
+    offset: 0,
+  });
+  const search = params.productSearch ? cleanText(params.productSearch) : null;
+
+  const match = data.items.find((item) =>
+    params.articleId != null
+      ? item.article_id === params.articleId
+      : search && cleanText(item.description ?? "").includes(search),
+  );
+
+  if (!match) {
+    // Si no matchea exacto, buscar candidatos por tokens para orientar a la usuaria
+    const tokens = (search ?? "").split(" ").filter((t) => t.length > 2);
+    const candidates = tokens.length
+      ? data.items
+          .filter((item) => {
+            const desc = cleanText(item.description ?? "");
+            return tokens.some((t) => desc.includes(t));
+          })
+          .slice(0, 5)
+          .map((item) => ({ articleId: item.article_id, description: item.description ?? "" }))
+      : [];
+    return {
+      found: false,
+      reason: candidates.length ? "NOT_IN_BRANCH_LIST" : "NOT_FOUND",
+      candidates: candidates.length ? candidates : undefined,
+    };
+  }
+
+  const { text } = explainReplenishmentItem(match);
+  const suggestionPart =
+    match.suggested_quantity != null && match.suggested_quantity > 0
+      ? `la sugerencia es pedir ${match.suggested_quantity}`
+      : "no hay sugerencia de pedido";
+  return {
+    found: true,
+    description: match.description ?? "",
+    explanation: `*${match.description}* — ${suggestionPart}.\n\n${text}`,
+  };
+}
