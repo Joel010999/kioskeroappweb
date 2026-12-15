@@ -557,7 +557,7 @@ export function formatOverviewResponse(overview: {
     lines.push(`\n_Última sincronización:_ ${formatDate(overview.last_updated_at)}`);
   }
 
-  lines.push("\n_Nota: Las métricas corresponden a unidades físicas registradas (VT - IN)._");
+  lines.push("\n_Nota: ventas al público menos devoluciones (sin transferencias entre sucursales)._");
   return lines.join("\n").trim();
 }
 

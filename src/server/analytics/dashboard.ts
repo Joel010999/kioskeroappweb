@@ -1,5 +1,5 @@
 import { query } from "@/server/db/client";
-import { signedQuantitySql } from "@/server/analytics/signed-quantity";
+import { netSalesRowSql, signedQuantitySql } from "@/server/analytics/signed-quantity";
 import type { FreshnessStatus, Granularity, Period, Scope } from "@/server/analytics/types";
 
 const scopeWhere = "source_id = $1 AND branch_id = $2 AND ($3::integer IS NULL OR organization_id = $3)";
@@ -29,7 +29,7 @@ export async function getOverview(scope: Scope, period: Period) {
     last_updated_at: string | null;
   }>(`
     WITH current_period AS (
-      SELECT COALESCE(SUM(${signedQuantitySql}), 0) AS net_units, COUNT(*) AS movements
+      SELECT COALESCE(SUM(${signedQuantitySql}), 0) AS net_units, COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements
       FROM stock_movements_raw m
       WHERE ${movementScopeWhere}
         AND m.fedepo::timestamp >= $4::date
@@ -85,7 +85,7 @@ export async function getTimeseries(scope: Scope, period: Period, granularity: G
     SELECT
       to_char(date_trunc('${truncation}', m.fedepo::timestamp), 'YYYY-MM-DD') AS date,
       COALESCE(SUM(${signedQuantitySql}), 0) AS net_units,
-      COUNT(*) AS movements
+      COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements
     FROM stock_movements_raw m
     WHERE ${movementScopeWhere}
       AND m.fedepo::timestamp >= $4::date
@@ -126,7 +126,7 @@ export async function getTopProducts(scope: Scope, period: Period, limit: number
       p.payload->>'Bulto' AS bulto,
       p.payload->>'UnidadMedida' AS unit_measure,
       COALESCE(SUM(${signedQuantitySql}), 0) AS net_units,
-      COUNT(*) AS movements
+      COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements
     FROM stock_movements_raw m
     JOIN products_raw p
       ON p.source_id = m.source_id
@@ -199,7 +199,7 @@ export async function getAttention(scope: Scope, period: Period) {
     no_movement: { count: number; items: unknown[] };
   }>(`
     WITH period_activity AS (
-      SELECT btrim(m.idarti)::integer AS article_id, COUNT(*) AS movements, COALESCE(SUM(${signedQuantitySql}), 0) AS net_units
+      SELECT btrim(m.idarti)::integer AS article_id, COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements, COALESCE(SUM(${signedQuantitySql}), 0) AS net_units
       FROM stock_movements_raw m
       WHERE ${movementScopeWhere} AND btrim(m.idarti) ~ '^[0-9]+$' AND m.fedepo::timestamp >= $4::date AND m.fedepo::timestamp < $5::date
       GROUP BY 1

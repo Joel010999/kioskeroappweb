@@ -221,7 +221,7 @@ export function DashboardClient({ branchName, warehouse }: { branchName: string;
       </div>
     </section>
     <section id="overview" className="signal-grid" aria-label="Indicadores principales">
-      <Metric featured label="Unidades netas" value={activeOverview ? periodIsEmpty ? "—" : units.format(activeOverview.net_units) : ""} note={periodIsEmpty ? "No hay movimientos en este período" : `${period.label} · VT suma, IN resta`} icon="trend" loading={overview.loading} />
+      <Metric featured label="Unidades netas" value={activeOverview ? periodIsEmpty ? "—" : units.format(activeOverview.net_units) : ""} note={periodIsEmpty ? "No hay movimientos en este período" : `${period.label} · ventas menos devoluciones`} icon="trend" loading={overview.loading} />
       <Metric label="Movimientos" value={activeOverview ? periodIsEmpty ? "—" : number.format(activeOverview.movements) : ""} note={periodIsEmpty ? "Sin actividad registrada" : "actividad registrada"} icon="pulse" loading={overview.loading} />
       <Metric label="Variación" value={periodIsEmpty ? "—" : activeOverview?.variation_vs_previous_percent === null ? "Sin base previa" : activeOverview ? `${activeOverview.variation_vs_previous_percent >= 0 ? "↑ " : "↓ "}${number.format(Math.abs(activeOverview.variation_vs_previous_percent))}%` : ""} note={periodIsEmpty ? "Elegí otro período para comparar" : "vs. período anterior equivalente"} icon="trend" loading={overview.loading} />
       <Metric label="Stock total" value={activeOverview ? units.format(activeOverview.stock_total) : ""} note="saldo actual" icon="box" loading={overview.loading} />
