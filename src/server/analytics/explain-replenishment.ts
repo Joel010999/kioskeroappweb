@@ -1,0 +1,170 @@
+import type { WeeklyReplenishmentItem } from "./weekly-replenishment";
+
+/**
+ * Motor de explicación de sugerencias de reposición.
+ * Genera una explicación en español rioplatense usando exclusivamente los números
+ * reales del cálculo (demanda, estacionalidad, tendencia, stock), sin IA.
+ * Diseñado para el bot de WhatsApp y eventualmente la pantalla de reposición.
+ */
+
+export type SuggestionExplanation = {
+  /** explicación en texto listo para mandar por WhatsApp */
+  text: string;
+  /** datos estructurados para que una IA (o la UI) los reformulee sin inventar números */
+  facts: {
+    status: WeeklyReplenishmentItem["status"];
+    suggestedQuantity: number | null;
+    weeklyDemand: number;
+    windowWeeklyMedian: number | null;
+    seasonalWeekly: number | null;
+    trendFactor: number | null;
+    targetStock: number | null;
+    stockCurrent: number;
+    stockDepot: number | null;
+    baseStock: number | null;
+    activeWeeks: number;
+    coverageDays: number;
+  };
+};
+
+const COVERAGE_DAYS = 10;
+
+function fmt(n: number): string {
+  // números redondos sin decimales; con decimales, uno solo y coma argentina
+  if (Number.isInteger(n)) return String(n);
+  return n.toFixed(1).replace(".", ",");
+}
+
+function roundDemand(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/** ¿La tendencia es lo suficientemente distinta de 1 como para mencionarla? */
+function trendIsRelevant(trend: number | null): trend is number {
+  return trend !== null && (trend <= 0.85 || trend >= 1.15);
+}
+
+export function explainReplenishmentItem(
+  item: Pick<
+    WeeklyReplenishmentItem,
+    | "status"
+    | "suggested_quantity"
+    | "weekly_demand"
+    | "weekly_demand_window"
+    | "seasonal_weekly"
+    | "trend_factor"
+    | "target_stock"
+    | "stock_current"
+    | "stock_depot"
+    | "base_stock"
+    | "active_weeks"
+    | "weekly_average"
+    | "description"
+  >,
+): SuggestionExplanation {
+  const weeklyDemand = roundDemand(item.weekly_demand ?? 0);
+  const windowMedian = item.weekly_demand_window != null ? roundDemand(item.weekly_demand_window) : null;
+  const seasonal = item.seasonal_weekly != null ? roundDemand(item.seasonal_weekly) : null;
+  const trend = item.trend_factor != null ? Math.round(item.trend_factor * 100) / 100 : null;
+  const facts: SuggestionExplanation["facts"] = {
+    status: item.status,
+    suggestedQuantity: item.suggested_quantity,
+    weeklyDemand,
+    windowWeeklyMedian: windowMedian,
+    seasonalWeekly: seasonal,
+    trendFactor: trend,
+    targetStock: item.target_stock,
+    stockCurrent: item.stock_current,
+    stockDepot: item.stock_depot,
+    baseStock: item.base_stock ?? null,
+    activeWeeks: item.active_weeks,
+    coverageDays: COVERAGE_DAYS,
+  };
+
+  const parts: string[] = [];
+
+  if (item.status === "NEGATIVE_STOCK") {
+    parts.push(
+      `No te puedo sugerir nada porque el stock figura en negativo (${fmt(item.stock_current)}). ` +
+        `Eso casi siempre es un problema de carga en Alegón: se vendió sin haber ingresado la mercadería. ` +
+        `Hasta que no se corrija el saldo, cualquier número que te dé sería mentira.`,
+    );
+    return { text: parts.join(" "), facts };
+  }
+
+  if (item.status === "NO_DEMAND") {
+    parts.push(
+      `No vendió nada en las últimas 6 semanas y tampoco vendió en esta época el año pasado, así que no sugiero reponer.`,
+    );
+    if ((item.base_stock ?? 0) > 0) {
+      parts.push(`Ojo: tiene stock base ${fmt(item.base_stock!)} cargado, pero con demanda cero queda en revisión.`);
+    }
+    return { text: parts.join(" "), facts };
+  }
+
+  if (item.status === "INSUFFICIENT_HISTORY") {
+    parts.push(
+      `Vendió solo en ${item.active_weeks} de las últimas 6 semanas. Con tan poca historia no me animo a calcular demanda: ` +
+        `prefiero que lo mires vos. Si es un producto nuevo, en unas semanas ya voy a tener datos suficientes.`,
+    );
+    return { text: parts.join(" "), facts };
+  }
+
+  if (item.status === "IRREGULAR_DEMAND") {
+    parts.push(
+      `Las ventas fueron muy irregulares: una semana vendió muchísimo más que el resto. ` +
+        `Puede haber sido una venta puntual (un evento, un pedido grande) y no quiero inflar el pedido por eso. ` +
+        `Miralo y decime si ese pico se va a repetir.`,
+    );
+    return { text: parts.join(" "), facts };
+  }
+
+  // SUGGESTION_AVAILABLE o NO_SUGGESTION: explicación completa del cálculo
+  const demandParts: string[] = [];
+  demandParts.push(`la cuenta estima que vendés más o menos ${fmt(weeklyDemand)} por semana`);
+
+  if (seasonal !== null && trend !== null) {
+    // hay componente estacional: explicar de dónde sale
+    const seasonalRounded = roundDemand(seasonal);
+    if (trendIsRelevant(trend)) {
+      const pct = Math.round(Math.abs(trend - 1) * 100);
+      const direccion = trend > 1 ? "más" : "menos";
+      demandParts.push(
+        `en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana, pero este año venís vendiendo un ${pct}% ${direccion} que el año pasado`,
+      );
+    } else if (seasonalRounded > 0) {
+      demandParts.push(`en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana`);
+    }
+  }
+
+  parts.push(`Mirá: ${demandParts.join("; ")}.`);
+
+  const target = item.target_stock;
+  if (target !== null) {
+    const targetTxt = fmt(Math.round(target * 10) / 10);
+    if ((item.base_stock ?? 0) > 0 && item.base_stock! >= target) {
+      parts.push(
+        `El objetivo es tener ${targetTxt} porque cargaste un stock base de ${fmt(item.base_stock!)}.`,
+      );
+    } else {
+      parts.push(`Como el objetivo es tener mercadería para ${COVERAGE_DAYS} días, deberías tener ${targetTxt}.`);
+    }
+  }
+
+  const stockTxt = fmt(item.stock_current);
+  if (item.status === "SUGGESTION_AVAILABLE" && item.suggested_quantity !== null) {
+    parts.push(`Tenés ${stockTxt}, así que te sugiero pedir ${fmt(item.suggested_quantity)}.`);
+  } else if (item.status === "NO_SUGGESTION") {
+    parts.push(`Tenés ${stockTxt}, que alcanza y sobra, así que no sugiero pedir nada.`);
+  }
+
+  if (item.stock_depot !== null && item.status === "SUGGESTION_AVAILABLE") {
+    if (item.stock_depot <= 0) {
+      parts.push(`⚠️ Ojo: en el depósito no hay (figura ${fmt(item.stock_depot)}), así que aunque lo pidas puede que no te lo puedan mandar.`);
+    } else if (item.suggested_quantity !== null && item.stock_depot < item.suggested_quantity) {
+      parts.push(`⚠️ Ojo: en el depósito hay ${fmt(item.stock_depot)}, menos de lo que te sugiero pedir.`);
+    }
+  }
+
+  return { text: parts.join(" "), facts };
+}

@@ -31,6 +31,7 @@ export type WeeklyReplenishmentItem = {
   stock_depot: number | null;
   depot_stock_state: DepotStockState;
   weekly_demand: number | null;
+  weekly_demand_window?: number | null;
   seasonal_weekly?: number | null;
   trend_factor?: number | null;
   weekly_average: number | null;
@@ -129,6 +130,7 @@ type WeeklyReplenishmentSqlRow = {
   stock_current: string;
   depot_stock: string | null;
   weekly_demand: string;
+  weekly_demand_window: string | null;
   seasonal_weekly: string | null;
   trend_factor: string | null;
   weekly_average: string;
@@ -471,7 +473,7 @@ function buildWeeklyReplenishmentQuery(params: {
       FROM target_calc
     ), items AS (
       SELECT article_id, description, supplier_code, classification_code, rubro, unit_measure, bulto_raw, is_active,
-        stock_current, depot_stock, weekly_demand,
+        stock_current, depot_stock, weekly_demand, weekly_demand_window, seasonal_weekly, trend_factor,
         effective_target AS target_stock_calc,
         weekly_average, weekly_max, weekly_min, active_weeks, base_stock,
         pending_order_quantity, depot_committed_quantity, history_cutoff_date,
@@ -505,7 +507,7 @@ function buildWeeklyReplenishmentQuery(params: {
     )
     SELECT *, COUNT(*) OVER() AS total_rows FROM (
       SELECT article_id, description, supplier_code, classification_code, rubro, unit_measure, bulto_raw, is_active,
-        stock_current, depot_stock, weekly_demand, weekly_average, weekly_max, weekly_min,
+        stock_current, depot_stock, weekly_demand, weekly_demand_window, seasonal_weekly, trend_factor, weekly_average, weekly_max, weekly_min,
         active_weeks, base_stock, pending_order_quantity, depot_committed_quantity, history_cutoff_date,
         supply_mode, status,
         CASE WHEN status IN ('NEGATIVE_STOCK', 'INSUFFICIENT_HISTORY', 'IRREGULAR_DEMAND') THEN NULL
@@ -727,6 +729,7 @@ export async function getWeeklyReplenishment(options: {
         stock_depot: stockDepot,
         depot_stock_state: depotState,
         weekly_demand: Number(row.weekly_demand),
+        weekly_demand_window: numberOrNull(row.weekly_demand_window),
         seasonal_weekly: numberOrNull(row.seasonal_weekly),
         trend_factor: numberOrNull(row.trend_factor),
         weekly_average: Number(row.weekly_average),
