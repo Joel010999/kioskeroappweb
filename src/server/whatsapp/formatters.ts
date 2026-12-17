@@ -544,6 +544,7 @@ export function formatOverviewResponse(overview: {
       : "Sin datos previos";
 
   const lines: string[] = [
+    ...(overview.freshnessWarning ? [overview.freshnessWarning, ""] : []),
     `📊 *Resumen Operativo — Sucursal ${overview.branchName}*`,
     `_Período:_ ${overview.periodLabel}\n`,
     `• *Unidades netas vendidas:* ${overview.net_units.toLocaleString("es-AR")} u.`,

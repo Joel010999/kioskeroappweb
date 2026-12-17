@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildFreshnessWarning } from "./freshness";
+import { formatOverviewResponse } from "./formatters";
 
 const base = {
   periodFrom: "2026-12-15",
@@ -48,5 +49,27 @@ describe("buildFreshnessWarning", () => {
   it("avisa si no hay ningún movimiento sincronizado", () => {
     const w = buildFreshnessWarning({ ...base, lastMovementAt: null });
     expect(w).toContain("no son confiables");
+  });
+});
+
+describe("formatOverviewResponse freshness warning", () => {
+  it("muestra la advertencia de frescura al inicio del resumen operativo", () => {
+    const warning = "⚠️ Ojo: no tengo datos sincronizados después del 16/12/2026 10:00 hs.";
+    const text = formatOverviewResponse({
+      branchName: "Centro",
+      periodLabel: "Hoy",
+      freshnessWarning: warning,
+      net_units: 0,
+      movements: 0,
+      variation_vs_previous_percent: null,
+      previous_net_units: 0,
+      stock_total: 100,
+      products_without_stock: 2,
+      active_products: 50,
+      last_updated_at: null,
+    });
+
+    expect(text.startsWith(warning)).toBe(true);
+    expect(text).toContain("Resumen Operativo");
   });
 });
