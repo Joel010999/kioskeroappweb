@@ -528,6 +528,7 @@ export function formatSupplierProductsResponse(
 export function formatOverviewResponse(overview: {
   branchName: string;
   periodLabel: string;
+  freshnessWarning?: string | null;
   net_units: number;
   movements: number;
   variation_vs_previous_percent: number | null;

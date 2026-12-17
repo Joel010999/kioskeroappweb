@@ -38,7 +38,7 @@ export async function transcribeAudio(audio: Buffer, mimetype: string): Promise<
       file,
       model: "whisper-1",
       language: "es",
-      prompt: "Consultas de un kiosco mayorista argentino: stock, ventas, pedidos, reposición, sucursales Centro, Jardín y Depósito.",
+      prompt: "Consultas de un kiosco mayorista argentino: stock, ventas, pedidos, reposición, sucursales Centro, Jardín y Depósito. Marcas y productos frecuentes: Baggio, jugos Baggio, aceite de oliva La Posta, Arcor, Marlboro. Preguntas como: por qué me sugiere cinco bultos de Baggio en Centro.",
     });
     const text = result.text?.trim();
     return text || null;
@@ -51,6 +51,7 @@ export async function transcribeAudio(audio: Buffer, mimetype: string): Promise<
 export type AiInterpretedIntent = {
   intent: string;
   productSearch?: string;
+  mentionedQuantity?: number;
   branch?: "CENTRO" | "JARDIN" | "DEPOSITO" | "ALL";
   period?: "today" | "yesterday" | "this_week" | "this_month" | "last_month";
   wantsExcel?: boolean;
@@ -81,7 +82,7 @@ export async function interpretMessage(text: string, referenceDate: string): Pro
           content:
             `Sos el intérprete de un bot de WhatsApp de un kiosco mayorista argentino (sucursales: Centro, Jardín, Depósito). ` +
             `La fecha de hoy es ${referenceDate}. Interpretás el mensaje del usuario y devolvés SOLO un JSON con esta forma: ` +
-            `{"intent": "<INTENT>", "productSearch": "<texto del producto tal cual>", "branch": "CENTRO|JARDIN|DEPOSITO|ALL", ` +
+            `{"intent": "<INTENT>", "productSearch": "<texto del producto tal cual>", "mentionedQuantity": num, "branch": "CENTRO|JARDIN|DEPOSITO|ALL", ` +
             `"period": "today|yesterday|this_week|this_month|last_month", "wantsExcel": bool, "orderNumber": num, "supplierSearch": str, "rubroSearch": str} ` +
             `(incluí solo los campos que aplican). Intents válidos: ${INTENT_LIST}. ` +
             `Reglas: si pregunta por qué se sugiere pedir algo, con qué lógica o de dónde sale un número sugerido, es EXPLAIN_SUGGESTION. ` +

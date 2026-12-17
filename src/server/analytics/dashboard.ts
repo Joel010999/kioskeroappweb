@@ -44,6 +44,11 @@ export async function getOverview(scope: Scope, period: Period) {
       SELECT article_id, SUM(saldo) AS saldo
       FROM stock_levels_raw
       WHERE ${scopeWhere}
+        AND article_id NOT IN (
+          SELECT p.article_id FROM products_raw p
+          WHERE p.source_id = stock_levels_raw.source_id
+            AND UPPER(BTRIM(COALESCE(p.payload->>'Descripcion', ''))) = 'VIRTUAL'
+        )
       GROUP BY article_id
     )
     SELECT

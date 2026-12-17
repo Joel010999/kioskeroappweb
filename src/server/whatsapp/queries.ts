@@ -1,5 +1,6 @@
 import { query } from "@/server/db/client";
 import type { Period, Scope } from "@/server/analytics/types";
+import { buildFreshnessWarning } from "@/server/whatsapp/freshness";
 import { getAttention, getDataHealth, getOverview, getStock, getTopProducts } from "@/server/analytics/dashboard";
 import { getOrder, listOrders, listWarehouseOrders } from "@/server/orders/repository";
 import { DEPOT_BRANCH_ID, getWeeklyReplenishment } from "@/server/analytics/weekly-replenishment";
@@ -1505,10 +1506,18 @@ export async function queryPeriodOverview(period: Period, branchId?: number) {
   const targetBranch = branchId ?? 2; // Default to Centro if ALL, or query Centro
   const scope = await resolveScope(targetBranch);
   const overview = await getOverview(scope, period);
+  const health = await getDataHealth(scope);
+  const freshnessWarning = buildFreshnessWarning({
+    periodFrom: period.from,
+    periodTo: period.to,
+    lastMovementAt: health.last_movement,
+    lastReceivedAt: health.last_received_at,
+  });
 
   return {
     branchName: targetBranch === 2 ? "Centro" : targetBranch === 3 ? "Jardín" : "Depósito",
     periodLabel: `${period.from} al ${period.to}`,
+    freshnessWarning,
     ...overview,
   };
 }
@@ -1537,15 +1546,22 @@ export async function querySystemHealthStatus(branchId = 2) {
 
 // ---- EXPLAIN_SUGGESTION: explicación del porqué de una sugerencia ----
 
-import { explainReplenishmentItem } from "@/server/analytics/explain-replenishment";
-import { cleanText } from "@/server/whatsapp/router";
+import { explainReplenishmentItem, formatQuantityWithPackage } from "@/server/analytics/explain-replenishment";
+import { findExplainProductMatch, buildQuantityContrast } from "@/server/whatsapp/explain-product-matcher";
+
+export type ExplainSuggestionCandidate = {
+  articleId: number;
+  description: string;
+  suggestedQuantity: number | null;
+  packageUnits: number | null;
+};
 
 export async function queryExplainSuggestion(
-  params: { productSearch?: string; articleId?: number },
+  params: { productSearch?: string; articleId?: number; mentionedQuantity?: number },
   branchId: number,
 ): Promise<
   | { found: true; explanation: string; description: string }
-  | { found: false; reason: "NOT_IN_BRANCH_LIST" | "NOT_FOUND"; candidates?: Array<{ articleId: number; description: string }> }
+  | { found: false; reason: "AMBIGUOUS" | "NOT_FOUND"; candidates?: ExplainSuggestionCandidate[] }
 > {
   const scope = await resolveScope(branchId);
   const depotScope = await resolveScope(DEPOT_BRANCH_ID);
@@ -1558,41 +1574,40 @@ export async function queryExplainSuggestion(
     limit: 2000,
     offset: 0,
   });
-  const search = params.productSearch ? cleanText(params.productSearch) : null;
 
-  const match = data.items.find((item) =>
-    params.articleId != null
-      ? item.article_id === params.articleId
-      : search && cleanText(item.description ?? "").includes(search),
-  );
+  const matchResult = findExplainProductMatch(data.items, params);
+  const toCandidate = (item: (typeof data.items)[number]): ExplainSuggestionCandidate => ({
+    articleId: item.article_id,
+    description: item.description ?? "",
+    suggestedQuantity: item.suggested_quantity,
+    packageUnits: item.package_units ?? null,
+  });
 
-  if (!match) {
-    // Si no matchea exacto, buscar candidatos por tokens para orientar a la usuaria
-    const tokens = (search ?? "").split(" ").filter((t) => t.length > 2);
-    const candidates = tokens.length
-      ? data.items
-          .filter((item) => {
-            const desc = cleanText(item.description ?? "");
-            return tokens.some((t) => desc.includes(t));
-          })
-          .slice(0, 5)
-          .map((item) => ({ articleId: item.article_id, description: item.description ?? "" }))
-      : [];
+  if (matchResult.kind !== "match") {
+    const candidates = matchResult.candidates.map(toCandidate);
     return {
       found: false,
-      reason: candidates.length ? "NOT_IN_BRANCH_LIST" : "NOT_FOUND",
+      reason: matchResult.kind === "ambiguous" ? "AMBIGUOUS" : "NOT_FOUND",
       candidates: candidates.length ? candidates : undefined,
     };
   }
 
+  const match = matchResult.item;
   const { text } = explainReplenishmentItem(match);
   const suggestionPart =
     match.suggested_quantity != null && match.suggested_quantity > 0
-      ? `la sugerencia es pedir ${match.suggested_quantity}`
+      ? `la sugerencia es pedir ${formatQuantityWithPackage(match.suggested_quantity, match.package_units)}`
       : "no hay sugerencia de pedido";
+  const contrast = buildQuantityContrast({
+    mentionedQuantity: params.mentionedQuantity,
+    suggestedQuantity: match.suggested_quantity,
+    packageUnits: match.package_units,
+  });
+  const contrastPrefix =
+    contrast && contrast.kind !== "match" ? `⚠️ ${contrast.text}\n\n` : "";
   return {
     found: true,
     description: match.description ?? "",
-    explanation: `*${match.description}* — ${suggestionPart}.\n\n${text}`,
+    explanation: `${contrastPrefix}*${match.description}* — ${suggestionPart}.\n\n${text}`,
   };
 }

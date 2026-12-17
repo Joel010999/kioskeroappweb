@@ -129,7 +129,7 @@ const CANONICAL_PRODUCT_ALIASES: Array<{
   },
   {
     canonical: "baggio",
-    aliases: ["baggio", "bagio", "jugo baggio", "jugos baggio"],
+    aliases: ["baggio", "baggios", "bagio", "jugo baggio", "jugo baggios", "jugos baggio", "jugos baggios"],
   },
   {
     canonical: "arcor",

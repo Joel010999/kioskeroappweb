@@ -33,6 +33,25 @@ describe("EXPLAIN_SUGGESTION intent (reglas determinísticas)", () => {
     expect(r.slots.clarificationType).toBe("BRANCH");
   });
 
+  it("extrae la cantidad mencionada para poder distinguir bultos", () => {
+    const r = parseUserMessage("por que me sugiere 5 baggios en centro");
+    expect(r.slots.mentionedQuantity).toBe(5);
+  });
+
+  it("limpia muletas y errores frecuentes alrededor de la pregunta", () => {
+    const r = parseUserMessage("dije qye por que me sugiere 5 baggios en centro");
+    expect(r.type).toBe("EXPLAIN_SUGGESTION");
+    expect(r.slots.productSearch).toBe("baggios");
+    expect(r.slots.mentionedQuantity).toBe(5);
+  });
+
+  it("entiende la forma criolla con q pidamos y xq", () => {
+    const r = parseUserMessage("che en el sistema me sugiere q pidamos 5 baggios, xq??");
+    expect(r.type).toBe("EXPLAIN_SUGGESTION");
+    expect(r.slots.productSearch).toBe("baggios");
+    expect(r.slots.mentionedQuantity).toBe(5);
+  });
+
   it("no confunde una consulta de reposición normal con explicación", () => {
     const r = parseUserMessage("que tengo que reponer en centro");
     expect(r.type).toBe("REPLENISHMENT");

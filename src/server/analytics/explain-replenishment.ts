@@ -22,6 +22,7 @@ export type SuggestionExplanation = {
     stockCurrent: number;
     stockDepot: number | null;
     baseStock: number | null;
+    packageUnits: number | null;
     activeWeeks: number;
     coverageDays: number;
   };
@@ -37,6 +38,12 @@ function fmt(n: number): string {
 
 function roundDemand(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+export function formatQuantityWithPackage(quantity: number, packageUnits?: number | null): string {
+  if (!packageUnits || packageUnits <= 1) return fmt(quantity);
+  const packs = Math.round((quantity / packageUnits) * 10) / 10;
+  return `${fmt(quantity)} unidades (≈${fmt(packs)} bultos de ${fmt(packageUnits)})`;
 }
 
 /** ¿La tendencia es lo suficientemente distinta de 1 como para mencionarla? */
@@ -57,6 +64,7 @@ export function explainReplenishmentItem(
     | "stock_current"
     | "stock_depot"
     | "base_stock"
+    | "package_units"
     | "active_weeks"
     | "weekly_average"
     | "description"
@@ -77,6 +85,7 @@ export function explainReplenishmentItem(
     stockCurrent: item.stock_current,
     stockDepot: item.stock_depot,
     baseStock: item.base_stock ?? null,
+    packageUnits: item.package_units ?? null,
     activeWeeks: item.active_weeks,
     coverageDays: COVERAGE_DAYS,
   };
@@ -153,7 +162,7 @@ export function explainReplenishmentItem(
 
   const stockTxt = fmt(item.stock_current);
   if (item.status === "SUGGESTION_AVAILABLE" && item.suggested_quantity !== null) {
-    parts.push(`Tenés ${stockTxt}, así que te sugiero pedir ${fmt(item.suggested_quantity)}.`);
+    parts.push(`Tenés ${stockTxt}, así que te sugiero pedir ${formatQuantityWithPackage(item.suggested_quantity, item.package_units)}.`);
   } else if (item.status === "NO_SUGGESTION") {
     parts.push(`Tenés ${stockTxt}, que alcanza y sobra, así que no sugiero pedir nada.`);
   }

@@ -1129,14 +1129,23 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
   }
 
   // 8b. EXPLICACIÓN DE SUGERENCIA (por qué el sistema sugiere pedir algo)
-  const asksWhy = /\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe)\b/.test(clean);
-  const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(clean);
+  const explainClean = clean
+    .replace(/\bqye\b/g, "que")
+    .replace(/\bq\b/g, "que");
+  const asksWhy = /\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/.test(explainClean);
+  const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(explainClean);
   if (asksWhy && mentionsSuggestionOrOrder) {
+    const quantityMatch = explainClean.match(
+      /\b(?:sugiere|sugieren|me pide|recomienda)(?:\s+(?:que\s+)?(?:pidamos|pida|pedir))?\s+(?:unas?|unos\s+)?(\d+)\b/
+    );
+    if (quantityMatch?.[1]) {
+      slots.mentionedQuantity = Number(quantityMatch[1]);
+    }
     // Extracción dedicada: quitar las frases de pregunta/sugerencia, la sucursal y quedarse con el producto
-    let productText = clean
-      .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe)\b/g, " ")
-      .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
-      .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq)\b/g, " ")
+    let productText = explainClean
+      .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/g, " ")
+      .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
+      .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq|que|dije|decia|estoy|viendo|veo|lo|y)\b/g, " ")
       .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
       .replace(/\b\d+\b/g, " ")
       .replace(/\s+/g, " ")

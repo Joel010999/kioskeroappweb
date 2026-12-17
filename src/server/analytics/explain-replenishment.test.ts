@@ -94,6 +94,17 @@ describe("explainReplenishmentItem", () => {
     expect(text).toContain("menos de lo que te sugiero");
   });
 
+  it("aclara la equivalencia en bultos cuando el producto se compra por presentación", () => {
+    const { text, facts } = explainReplenishmentItem({
+      ...base,
+      suggested_quantity: 88,
+      package_units: 18,
+    });
+    expect(text).toContain("88 unidades");
+    expect(text).toContain("4,9 bultos de 18");
+    expect(facts.packageUnits).toBe(18);
+  });
+
   it("los facts nunca contienen números distintos del input", () => {
     const { facts } = explainReplenishmentItem(base);
     expect(facts.suggestedQuantity).toBe(5);

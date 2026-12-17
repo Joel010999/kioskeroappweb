@@ -42,6 +42,7 @@ export type ParsedSlots = {
   branchId?: number; // 1: Depósito, 2: Centro, 3: Jardín
   productSearch?: string;
   articleId?: number;
+  mentionedQuantity?: number;
   orderNumber?: number;
   supplierSearch?: string;
   supplierCode?: string;

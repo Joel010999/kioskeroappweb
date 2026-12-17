@@ -68,6 +68,7 @@ import {
 } from "./queries";
 import { sendWhatsAppDocument, sendWhatsAppMessage } from "./client";
 import { interpretMessage, transcribeAudio, isOpenAiConfigured } from "@/server/ai/openai";
+import { formatQuantityWithPackage } from "@/server/analytics/explain-replenishment";
 
 export type ProcessMessageInput = {
   messageId: string;
@@ -289,6 +290,7 @@ export async function processIncomingMessage(
   }
 
   let intent: ParsedIntent;
+  let usedAiFallback = false;
   const clarificationResult = resolvePendingClarification(senderPhone, textBody);
 
   if (clarificationResult.type === "RESOLVED") {
@@ -332,6 +334,7 @@ export async function processIncomingMessage(
               branchTarget: (ai.branch ?? intent.slots.branchTarget) as typeof intent.slots.branchTarget,
               branchId: branchId ?? intent.slots.branchId,
               productSearch: ai.productSearch ?? intent.slots.productSearch,
+              mentionedQuantity: ai.mentionedQuantity ?? intent.slots.mentionedQuantity,
               orderNumber: ai.orderNumber ?? intent.slots.orderNumber,
               supplierSearch: ai.supplierSearch ?? intent.slots.supplierSearch,
               rubroSearch: ai.rubroSearch ?? intent.slots.rubroSearch,
@@ -340,6 +343,7 @@ export async function processIncomingMessage(
             },
             confidence: 0.75,
           };
+          usedAiFallback = true;
           console.log(`[WHATSAPP PROCESSOR] AI fallback resolved intent: ${intent.type}`);
         }
       } catch (error) {
@@ -807,12 +811,63 @@ export async function processIncomingMessage(
 
       case "EXPLAIN_SUGGESTION": {
         const branchId = intent.slots.branchId ?? 2;
-        const result = await queryExplainSuggestion(
-          { productSearch: intent.slots.productSearch, articleId: intent.slots.articleId },
+        let result = await queryExplainSuggestion(
+          {
+            productSearch: intent.slots.productSearch,
+            articleId: intent.slots.articleId,
+            mentionedQuantity: intent.slots.mentionedQuantity,
+          },
           branchId,
         );
+
+        if (!result.found && !usedAiFallback && isOpenAiConfigured() && textBody.trim()) {
+          try {
+            const today = new Date().toISOString().slice(0, 10);
+            const ai = await interpretMessage(textBody, today);
+            if (ai?.intent === "EXPLAIN_SUGGESTION" && ai.productSearch) {
+              const retry = await queryExplainSuggestion(
+                {
+                  productSearch: ai.productSearch,
+                  articleId: intent.slots.articleId,
+                  mentionedQuantity: ai.mentionedQuantity ?? intent.slots.mentionedQuantity,
+                },
+                branchId,
+              );
+              if (retry.found || retry.candidates?.length) {
+                result = retry;
+                intent.slots.productSearch = ai.productSearch;
+                intent.slots.mentionedQuantity = ai.mentionedQuantity ?? intent.slots.mentionedQuantity;
+                console.log("[WHATSAPP PROCESSOR] AI second-chance extraction improved EXPLAIN_SUGGESTION product search");
+              }
+            }
+          } catch (error) {
+            console.error("[WHATSAPP PROCESSOR] AI second-chance extraction failed", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+
         if (result.found) {
           replyText = result.explanation;
+        } else if (result.reason === "AMBIGUOUS" && result.candidates?.length) {
+          const candidates = result.candidates;
+          const list = candidates
+            .map((c, i) => {
+              const quantity = c.suggestedQuantity !== null && c.suggestedQuantity > 0
+                ? ` — sugiere ${formatQuantityWithPackage(c.suggestedQuantity, c.packageUnits)}`
+                : "";
+              return `${i + 1}. *${c.description}*${quantity}`;
+            })
+            .join("\n");
+          setPendingClarification(senderPhone, {
+            intentType: "EXPLAIN_SUGGESTION",
+            slots: {
+              ...intent.slots,
+              disambiguationCandidates: candidates.map((c) => ({ id: c.articleId, label: c.description })),
+            },
+            clarificationType: "PRODUCT_DISAMBIGUATION",
+          });
+          replyText = `Encontré varios productos posibles para *${intent.slots.productSearch ?? "esa consulta"}* en la reposición de esta semana:\n${list}\n\nRespondé con el número de la opción o escribí la variedad exacta.`;
         } else if (result.candidates?.length) {
           const list = result.candidates.map((c, i) => `${i + 1}. *${c.description}*`).join("\n");
           replyText = `No encontré exactamente ese producto en la reposición de esta semana, pero quizás quisiste decir:\n${list}\n\nEscribime el nombre tal cual aparece y te explico la sugerencia.`;
