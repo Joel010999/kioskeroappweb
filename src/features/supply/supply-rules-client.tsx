@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { OperationsNavigation } from "@/features/navigation/operations-navigation";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type Mode = "UNDEFINED" | "DEPOT" | "DIRECT_SUPPLIER";
 type Evidence = "POSSIBLE_DEPOT" | "POSSIBLE_DIRECT_SUPPLIER" | "NO_EVIDENCE";
@@ -35,6 +36,12 @@ const evidenceLabels: Record<Evidence, string> = {
   NO_EVIDENCE: "SIN EVIDENCIA",
 };
 
+function branchLabel(branchId: number) {
+  if (branchId === 2) return "Centro";
+  if (branchId === 3) return "Jardín";
+  return `Sucursal ${branchId}`;
+}
+
 export function SupplyRulesClient({ branches }: { branches: number[] }) {
   const [branchId, setBranchId] = useState(branches[0]);
   const [search, setSearch] = useState("");
@@ -44,7 +51,9 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<number | null>(null);
+  const requestId = useRef(0);
   const load = useEffectEvent(async () => {
+    const id = ++requestId.current;
     const params = new URLSearchParams({
       branch_id: String(branchId),
       page: String(page),
@@ -55,14 +64,18 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
     if (evidence) params.set("evidence", evidence);
     const response = await fetch(`/api/supply-rules?${params}`);
     const result = await response.json();
+    if (id !== requestId.current) return false;
     if (!response.ok)
       throw new Error(result.error || "No pudimos cargar las reglas.");
     setData(result);
+    return true;
   });
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load()
-        .then(() => setError(null))
+        .then((applied) => {
+          if (applied) setError(null);
+        })
         .catch((cause) => setError((cause as Error).message));
     }, 180);
     return () => window.clearTimeout(timer);
@@ -124,8 +137,7 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
     <main className="orders-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard">
-          <span>LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-          </span>
+          <BrandLogo sub="Panel de operación" />
         </Link>
         <OperationsNavigation role="PV" branchId={branchId} />
       </header>
@@ -134,32 +146,11 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
           <p className="page-context">Configuración</p>
           <h1>Abastecimiento por producto</h1>
           <p>
-            Definí la ruta de cada artículo para el punto de venta autorizado.
+            Acá definís de dónde viene cada producto: del depósito o directo del
+            proveedor.
           </p>
         </div>
       </section>
-      {data && (
-        <section className="review-summary" aria-label="Revisión sugerida">
-          <div className="supply-review-heading">
-            <strong>Revisión sugerida</strong>
-            <span>Son candidatos históricos: la ruta solo cambia cuando la confirmás.</span>
-          </div>
-          {(
-            ["POSSIBLE_DEPOT", "POSSIBLE_DIRECT_SUPPLIER", "NO_EVIDENCE"] as Evidence[]
-          ).map((value) => (
-            <button
-              key={value}
-              className={evidence === value ? "is-active" : ""}
-              onClick={() => {
-                setEvidence(evidence === value ? "" : value);
-                setPage(1);
-              }}
-            >
-              {evidenceLabels[value]} ({data.evidence_counts[value]})
-            </button>
-          ))}
-        </section>
-      )}
       <section className="orders-controls">
         <label className="filter-select">
           <span>Punto de venta</span>
@@ -172,7 +163,7 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
           >
             {branches.map((branch) => (
               <option key={branch} value={branch}>
-                PV{branch}
+                {branchLabel(branch)}
               </option>
             ))}
           </select>
@@ -188,42 +179,53 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
             placeholder="Artículo, descripción o marca"
           />
         </label>
-        <label className="filter-select">
-          <span>Abastecimiento</span>
-          <select
-            value={mode}
-            onChange={(event) => {
-              setMode(event.target.value as Mode | "");
-              setPage(1);
-            }}
-          >
-            <option value="">Todos</option>
-            {(Object.keys(labels) as Mode[]).map((value) => (
-              <option key={value} value={value}>
-                {labels[value]}
-              </option>
-            ))}
-          </select>
-        </label>
       </section>
       {data && (
-        <section className="review-summary">
-          {(
-            ["", "DEPOT", "DIRECT_SUPPLIER", "UNDEFINED"] as Array<Mode | "">
-          ).map((value) => (
-            <button
-              key={value || "all"}
-              className={mode === value ? "is-active" : ""}
-              onClick={() => {
-                setMode(value);
-                setPage(1);
-              }}
-            >
-              {value
-                ? `${labels[value]} (${data.counts[value]})`
-                : `Todos (${data.counts.DEPOT + data.counts.DIRECT_SUPPLIER + data.counts.UNDEFINED})`}
-            </button>
-          ))}
+        <section className="supply-filter-groups">
+          <div className="supply-filter-group">
+            <span className="supply-filter-label">Abastecimiento</span>
+            <div className="review-summary">
+              {(
+                ["", "DEPOT", "DIRECT_SUPPLIER", "UNDEFINED"] as Array<Mode | "">
+              ).map((value) => (
+                <button
+                  key={value || "all"}
+                  className={mode === value ? "is-active" : ""}
+                  onClick={() => {
+                    setMode(value);
+                    setPage(1);
+                  }}
+                >
+                  {value
+                    ? `${labels[value]} (${data.counts[value]})`
+                    : `Todos (${data.counts.DEPOT + data.counts.DIRECT_SUPPLIER + data.counts.UNDEFINED})`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="supply-filter-group">
+            <span className="supply-filter-label">Revisión sugerida</span>
+            <div className="review-summary">
+              {(
+                ["POSSIBLE_DEPOT", "POSSIBLE_DIRECT_SUPPLIER", "NO_EVIDENCE"] as Evidence[]
+              ).map((value) => (
+                <button
+                  key={value}
+                  className={evidence === value ? "is-active" : ""}
+                  onClick={() => {
+                    setEvidence(evidence === value ? "" : value);
+                    setPage(1);
+                  }}
+                >
+                  {evidenceLabels[value]} ({data.evidence_counts[value]})
+                </button>
+              ))}
+            </div>
+            <span className="supply-filter-hint">
+              El sistema sugiere candidatos según el historial — la ruta no cambia
+              hasta que vos la confirmes.
+            </span>
+          </div>
         </section>
       )}
       {error && <section className="orders-error">{error}</section>}
@@ -235,7 +237,7 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
                 <th>Producto</th>
                 <th>Artículo</th>
                 <th>Marca</th>
-                <th>Historial</th>
+                <th>Entradas</th>
                 <th>Stock depósito</th>
                 <th>Revisión sugerida</th>
                 <th>Abastecimiento</th>
@@ -253,7 +255,7 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
                   <td data-label="Marca">{row.brand || "-"}</td>
                   <td data-label="Entradas históricas">{row.historical_documents}</td>
                   <td data-label="Stock depósito">
-                    {row.depot_stock === null ? "Sin fila" : row.depot_stock}
+                    {row.depot_stock === null ? "Sin registro" : row.depot_stock}
                   </td>
                   <td data-label="Revisión sugerida">
                     {row.reviewed ? (
@@ -263,12 +265,10 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
                         {evidenceLabels[row.evidence]}
                       </span>
                     )}
-                    {!row.reviewed && row.evidence !== "NO_EVIDENCE" && (
-                      <small>Confianza media</small>
-                    )}
                   </td>
                   <td data-label="Abastecimiento">
                     <select
+                      className="supply-mode-select"
                       disabled={saving === row.article_id}
                       value={row.supply_mode}
                       onChange={(event) =>
@@ -285,10 +285,11 @@ export function SupplyRulesClient({ branches }: { branches: number[] }) {
                     {!row.reviewed && row.supply_mode === "UNDEFINED" && (
                       <button
                         type="button"
+                        className="supply-mark-reviewed"
                         disabled={saving === row.article_id}
                         onClick={() => void save(row, "UNDEFINED")}
                       >
-                        Marcar revisado
+                        Ya lo revisé
                       </button>
                     )}
                   </td>

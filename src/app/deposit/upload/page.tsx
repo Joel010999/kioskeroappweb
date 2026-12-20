@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { OperationsNavigation } from "@/features/navigation/operations-navigation";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type UploadSuccess = {
   filename: string;
@@ -52,9 +53,7 @@ export default function DepositUploadPage() {
     <main className="orders-shell deposit-upload-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard" aria-label="Dashboard de La Casa del Kioskero">
-          <span>
-            LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-          </span>
+          <BrandLogo sub="Panel de operación" />
         </Link>
         <OperationsNavigation role="WAREHOUSE" branchId={1} />
       </header>

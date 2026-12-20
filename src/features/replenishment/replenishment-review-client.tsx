@@ -15,6 +15,7 @@ import {
 import { isSinRubro } from "@/server/catalog/rubros";
 import { getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
 import { ExcelImportModal } from "@/features/orders/excel-import-modal";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type Status =
   | "SUGGESTION_AVAILABLE"
@@ -1120,9 +1121,7 @@ export function ReplenishmentReviewClient({
     <main className="orders-shell replenishment-review-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard">
-          <span>
-            LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-          </span>
+          <BrandLogo sub="Panel de operación" />
         </Link>
         <OperationsNavigation role="PV" branchId={authorizedBranchId} />
       </header>
@@ -1270,12 +1269,12 @@ export function ReplenishmentReviewClient({
           {/* Restore All Suggestions Button */}
           <button
             type="button"
-            className="order-export-btn"
+            className="order-secondary"
             onClick={() => setShowRestoreAllModal(true)}
             title="Restablecer todas las cantidades solicitadas a los valores sugeridos por el sistema"
             disabled={loading || !data || confirmedOrder !== null}
           >
-            🔄 Restaurar todas las sugeridas
+            Restaurar sugeridas
           </button>
 
           {/* Excel Export Button */}
@@ -1285,7 +1284,7 @@ export function ReplenishmentReviewClient({
             onClick={() => setShowExportModal(true)}
             title="Exportar productos del pedido a archivo Excel (.xlsx)"
           >
-            📥 Exportar a Excel
+            Exportar a Excel
           </button>
 
           {/* Excel Import Button */}
@@ -1295,7 +1294,7 @@ export function ReplenishmentReviewClient({
             onClick={() => setShowImportExcelModal(true)}
             title="Importar archivo Excel para generar pedido automáticamente"
           >
-            📥 Importar pedido desde Excel
+            Importar pedido desde Excel
           </button>
 
           {currentExistingOrder && (

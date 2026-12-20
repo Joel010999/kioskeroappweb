@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { OperationsNavigation } from "@/features/navigation/operations-navigation";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type Status =
   | "SUGGESTION_AVAILABLE"
@@ -126,8 +127,7 @@ export function SuggestionsClient({ branchId }: { branchId: number }) {
     <main className="orders-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard">
-          <span>LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-          </span>
+          <BrandLogo sub="Panel de operación" />
         </Link>
         <OperationsNavigation role="PV" branchId={branchId} />
       </header>

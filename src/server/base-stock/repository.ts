@@ -151,6 +151,11 @@ export async function listBranchBaseStock(
       FROM stock_levels_raw
       WHERE organization_id = $1 AND source_id = $4 AND branch_id = ${DEPOT_BRANCH_ID}
       GROUP BY article_id
+    ), ordered AS (
+      SELECT oi.article_id, COUNT(DISTINCT o.id) AS orders_count, COALESCE(SUM(oi.requested_quantity), 0) AS units_requested
+      FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE o.organization_id = $1 AND o.status NOT IN ('DRAFT', 'CANCELLED')
+      GROUP BY oi.article_id
     ), catalog AS (
       SELECT DISTINCT ON (p.article_id)
         p.article_id,
@@ -162,6 +167,8 @@ export async function listBranchBaseStock(
         p.payload->>'UnidadMedida' AS unit_measure,
         (COALESCE(NULLIF(btrim(p.payload->>'Estado'), ''), '1') = '1') AS is_active,
         COALESCE(sp.current_stock, 0) AS current_stock,
+        COALESCE(od.orders_count, 0) AS orders_count,
+        COALESCE(od.units_requested, 0) AS units_requested,
         sd.depot_stock,
         CASE
           WHEN NULLIF(btrim(p.payload->>'Stopti'), '') ~ '^-?[0-9]+(\\.[0-9]+)?$'
@@ -175,6 +182,7 @@ export async function listBranchBaseStock(
       FROM products_raw p
       LEFT JOIN stock_pv sp ON sp.article_id = p.article_id
       LEFT JOIN stock_depot sd ON sd.article_id = p.article_id
+      LEFT JOIN ordered od ON od.article_id = p.article_id
       ${
         withBaseStockTable
           ? "LEFT JOIN branch_product_base_stock bs ON bs.organization_id = $1 AND bs.branch_id = $3 AND bs.article_id = p.article_id"
@@ -197,6 +205,9 @@ export async function listBranchBaseStock(
       ${configClause}
     ORDER BY
       is_active DESC,
+      (orders_count > 0) DESC,
+      orders_count DESC,
+      units_requested DESC,
       LOWER(COALESCE(description, '')) ASC,
       article_id ASC
     LIMIT $6 OFFSET $7

@@ -49,6 +49,32 @@ describe("branch replenishment orders", () => {
     );
   });
 
+  it.each([
+    ["100%", "%100!%%"],
+    ["_", "%!_%"],
+    ["misky", "%misky%"],
+  ])("escapes wildcards in the %s search term", async (search, expected) => {
+    await listBranchReplenishmentOrders(
+      { organizationId: 1, originBranchId: 2, destinationBranchId: 1 },
+      { ...options, search },
+    );
+
+    expect(String(query.mock.calls[0][0])).toContain("ESCAPE '!'");
+    expect(query.mock.calls[0][1]).toContain(expected);
+  });
+
+  it.each(["5", "#5"])("keeps the %s search on the exact numeric branch", async (search) => {
+    await listBranchReplenishmentOrders(
+      { organizationId: 1, originBranchId: 2, destinationBranchId: 1 },
+      { ...options, search },
+    );
+
+    const sql = String(query.mock.calls[0][0]);
+    expect(sql).toContain("o.id::text = $7");
+    expect(sql).not.toContain("ILIKE");
+    expect(query.mock.calls[0][1]).toContain("5");
+  });
+
   it("keeps the organization in the lookup scope", async () => {
     await listBranchReplenishmentOrders(
       { organizationId: 9, originBranchId: 2, destinationBranchId: 1 },
