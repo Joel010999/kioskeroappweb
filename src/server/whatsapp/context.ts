@@ -3,6 +3,7 @@ import { normalizePhoneNumber } from "./auth";
 import {
   cleanText,
   extractBranch,
+  extractExplainProductQuery,
   extractInvalidBranch,
   extractProductSearch,
   extractSupplierCandidate,
@@ -12,6 +13,7 @@ import {
   resolveCanonicalRubroFromText,
 } from "./router";
 import { resolveSupplier } from "@/server/catalog/suppliers";
+import { findExplainProductMatch, matchesMentionedQuantity } from "./explain-product-matcher";
 
 export type PendingClarification = {
   intentType: IntentType;
@@ -182,31 +184,40 @@ export type ClarificationResolutionResult =
 /**
  * Parses user input for numerical disambiguation choices: 1, 2, "el primero", "el segundo", "el otro", etc.
  */
+const ORDINAL_INDEX: Record<string, number> = {
+  primero: 0,
+  primera: 0,
+  segundo: 1,
+  segunda: 1,
+  otro: 1,
+  otra: 1,
+  tercero: 2,
+  tercera: 2,
+  cuarto: 3,
+  cuarta: 3,
+  quinto: 4,
+  quinta: 4,
+  sexto: 5,
+  sexta: 5,
+  septimo: 6,
+  septima: 6,
+};
+
+const NUMERIC_CHOICE_PATTERN = /^(?:(?:opcion|el|la|numero|nro|n[°º]|#)\s*)*(\d{1,2})[.)]?$/;
+
 function parseDisambiguationChoice(text: string, count: number): number | null {
   const clean = cleanText(text);
-  if (
-    /^(?:opcion|opción|el|la|el\s+numero|el\s+número|numero|número)?\s*1\b/i.test(clean) ||
-    /^(primero|primera|el primero|la primera)$/i.test(clean)
-  ) {
-    return 0;
+  const numeric = clean.match(NUMERIC_CHOICE_PATTERN);
+  if (numeric) {
+    const choice = Number(numeric[1]);
+    return choice >= 1 && choice <= count ? choice - 1 : null;
   }
-  if (
-    /^(?:opcion|opción|el|la|el\s+numero|el\s+número|numero|número)?\s*2\b/i.test(clean) ||
-    /^(segundo|segunda|el segundo|la segunda|el otro|la otra|el otro proveedor|otro)$/i.test(clean)
-  ) {
-    return count > 1 ? 1 : null;
-  }
-  if (
-    /^(?:opcion|opción|el|la|el\s+numero|el\s+número|numero|número)?\s*3\b/i.test(clean) ||
-    /^(tercero|tercera|el tercero|la tercera)$/i.test(clean)
-  ) {
-    return count > 2 ? 2 : null;
-  }
-  if (
-    /^(?:opcion|opción|el|la|el\s+numero|el\s+número|numero|número)?\s*4\b/i.test(clean) ||
-    /^(cuarto|cuarta|el cuarto|la cuarta)$/i.test(clean)
-  ) {
-    return count > 3 ? 3 : null;
+  const ordinal = clean.match(
+    /^(?:(?:el|la)\s+)?(primero|primera|segundo|segunda|otro|otra|tercero|tercera|cuarto|cuarta|quinto|quinta|sexto|sexta|septimo|septima)(?:\s+proveedor)?$/
+  );
+  if (ordinal) {
+    const index = ORDINAL_INDEX[ordinal[1]];
+    return index < count ? index : null;
   }
   return null;
 }
@@ -256,7 +267,12 @@ export function resolvePendingClarification(
   }
 
   // 3. Explicit specific order detail: "#3", "pedido 3" -> cancel clarification and process order
+  const isNumericDisambiguationChoice =
+    pending.clarificationType === "PRODUCT_DISAMBIGUATION" &&
+    Boolean(pending.slots.disambiguationCandidates?.length) &&
+    NUMERIC_CHOICE_PATTERN.test(clean);
   if (
+    !isNumericDisambiguationChoice &&
     /(?:#|pedido\s*(?:n[°ºo]\s*|numero\s*|número\s*)?|orden\s*(?:n[°ºo]\s*|numero\s*|número\s*)?)\s*\d+/i.test(
       clean
     )
@@ -1086,16 +1102,9 @@ export function resolvePendingClarification(
   }
 
   if (pending.clarificationType === "PRODUCT_DISAMBIGUATION") {
-    if (
-      pending.slots.disambiguationCandidates &&
-      pending.slots.disambiguationCandidates.length > 0
-    ) {
-      const choiceIdx = parseDisambiguationChoice(
-        clean,
-        pending.slots.disambiguationCandidates.length
-      );
-      if (choiceIdx !== null) {
-        const chosen = pending.slots.disambiguationCandidates[choiceIdx];
+    const productCandidates = pending.slots.disambiguationCandidates;
+    if (productCandidates && productCandidates.length > 0) {
+      const resolveWithCandidate = (articleId: number | undefined, mentionedQuantity?: number): ClarificationResolutionResult => {
         clearPendingClarification(senderPhone);
         return {
           type: "RESOLVED",
@@ -1104,7 +1113,8 @@ export function resolvePendingClarification(
             rawText: text,
             slots: {
               ...pending.slots,
-              articleId: chosen.id,
+              articleId,
+              mentionedQuantity: mentionedQuantity ?? pending.slots.mentionedQuantity,
               productSearch: undefined,
               needsClarification: false,
               clarificationMessage: undefined,
@@ -1113,6 +1123,60 @@ export function resolvePendingClarification(
             confidence: 0.95,
           },
         };
+      };
+
+      const choiceIdx = parseDisambiguationChoice(clean, productCandidates.length);
+      if (choiceIdx !== null) {
+        return resolveWithCandidate(productCandidates[choiceIdx].id);
+      }
+
+      if (NUMERIC_CHOICE_PATTERN.test(clean)) {
+        return {
+          type: "RE_PROMPT",
+          message: `Elegí un número entre 1 y ${productCandidates.length}, o escribí parte del nombre del producto.`,
+        };
+      }
+
+      const quantityAnswer = clean.match(/^(?:(?:la|el)\s+)?(?:(?:de|con)\s+)?(\d+)\s*(unidades?|u|bultos?)?$/);
+      if (quantityAnswer && !/^\d+$/.test(clean)) {
+        const quantity = Number(quantityAnswer[1]);
+        const matching = productCandidates.filter((candidate) =>
+          matchesMentionedQuantity(
+            {
+              article_id: candidate.id ?? 0,
+              description: candidate.label,
+              suggested_quantity: candidate.suggestedQuantity ?? null,
+              package_units: candidate.packageUnits ?? null,
+            },
+            quantity
+          )
+        );
+        if (matching.length === 1) {
+          return resolveWithCandidate(matching[0].id, quantity);
+        }
+        return {
+          type: "RE_PROMPT",
+          message: `No encontré una única opción con ${quantity} unidades. Elegí el número de la lista (1 a ${productCandidates.length}).`,
+        };
+      }
+
+      const explainQuery = extractExplainProductQuery(text);
+      if (explainQuery.productSearch) {
+        const match = findExplainProductMatch(
+          productCandidates.map((candidate) => ({
+            article_id: candidate.id ?? 0,
+            description: candidate.label,
+            suggested_quantity: candidate.suggestedQuantity ?? null,
+            package_units: candidate.packageUnits ?? null,
+          })),
+          {
+            productSearch: explainQuery.productSearch,
+            mentionedQuantity: explainQuery.mentionedQuantity,
+          }
+        );
+        if (match.kind === "match") {
+          return resolveWithCandidate(match.item.article_id, explainQuery.mentionedQuantity);
+        }
       }
     }
 

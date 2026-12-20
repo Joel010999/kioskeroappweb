@@ -31,7 +31,7 @@ function positiveSuggestionScore(item: ExplainMatchableItem): number {
   return item.suggested_quantity !== null && item.suggested_quantity > 0 ? 1 : 0;
 }
 
-function matchesMentionedQuantity(item: ExplainMatchableItem, mentionedQuantity?: number): boolean {
+export function matchesMentionedQuantity(item: ExplainMatchableItem, mentionedQuantity?: number): boolean {
   if (!mentionedQuantity || mentionedQuantity <= 0 || item.suggested_quantity === null) return false;
   if (item.suggested_quantity === mentionedQuantity) return true;
   if (!item.package_units || item.package_units <= 1) return false;
