@@ -5,6 +5,7 @@ Resumen de todo lo que cambió en el sistema esta semana, con foco en los **camb
 - **Rama:** `desarrollo`. **Nada de esto está en `main` ni en producción todavía.**
 - **Commits:** 13, del martes 15/12 al sábado 19/12. El primer commit de la semana es del martes 15.
 - **Estado de calidad al cierre:** typecheck y lint sin errores; suite de tests en verde (588 tests, 69 archivos).
+- **Cómo leer este archivo:** la sección 2 explica cada cambio de lógica en detalle, la 3 los cambios de interfaz, y la **sección 7 es el registro completo de todos los errores que se encontraron y cómo se corrigieron** (de datos, de lógica y de front).
 
 ---
 
@@ -160,3 +161,76 @@ Los productos que ya se pidieron aparecen **primero**, en tres pantallas.
 - En Stock base, Abastecimiento y el dashboard, `%` y `_` siguen actuando como comodines en la búsqueda (ya pasaba antes; solo se corrigió en pedidos).
 - La leyenda "Se pide habitualmente" podría exigir un mínimo de pedidos en lugar de uno solo.
 - El orden por productos pedidos es general entre sucursales. Si se prefiere por sucursal, hay que filtrar por sucursal la consulta de pedidos en las tres pantallas.
+- Los artículos que no son mercadería (VIRTUAL, ENVÍOS) todavía se muestran en las listas de stock. Falta decidir si se excluyen por completo del dashboard (ver la nota de datos al final de la sección 7).
+
+---
+
+## 7. Registro completo de errores encontrados y corregidos
+
+Cada fila es un problema real que existía en el sistema. Los números de commit permiten ver el cambio exacto con `git show <commit>`.
+
+### 7.1 Datos y cálculos
+
+| # | Dónde | Qué pasaba | Cómo se corrigió | Commit |
+|---|---|---|---|---|
+| 1 | Dashboard y bot | Las unidades netas de Centro salían unas 8 veces menores a las reales: sumaban las transferencias a sucursales y restaban la mercadería recibida del depósito | Solo cuentan ventas `TICK`, `PRES`, `FACV` menos notas de crédito `NC_V`, `NC_F` | `8e69b20` |
+| 2 | Reposición semanal | La pantalla tardaba ~35 s en producción (14 a 20 s en la base) | Consulta reescrita: ~0,4 s con los mismos resultados | `49f7183` |
+| 3 | Reposición semanal | `seasonal_weekly`, `trend_factor` y `weekly_demand_window` llegaban vacíos a la API porque no estaban en el `SELECT` final | Se agregaron al `SELECT` y se exponen | `63404f2` |
+| 4 | Reposición semanal | La fórmula sobrepredecía: sesgo 1,18 y error 0,37. En chocolates, agosto repetía el pico de julio | Demanda mezclada con la previsión estacional (error 0,30 y sesgo 1,06) | `fc0b810` |
+| 5 | Reposición semanal | Confirmar el segundo proveedor de la semana devolvía "creado = falso" con éxito y la pantalla borraba esas cantidades del borrador como si se hubieran pedido | El servidor responde 409 y la pantalla conserva las cantidades | `3392862` |
+| 6 | Reposición semanal | El enlace "solicitud existente" abría otro pedido cuando el número visible y el id interno no coincidían | El enlace usa el id interno | `3392862` |
+
+### 7.2 Importación de pedidos desde Excel
+
+| # | Qué pasaba | Cómo se corrigió | Commit |
+|---|---|---|---|
+| 7 | La base rechazaba el valor `'EXCEL'` en `confidence_at_creation`, así que cada importación se deshacía | Migración `020` | `c313337` |
+| 8 | Elegía la hoja con más filas, y al reimportar la plantilla del sistema leía "Instrucciones" en vez de "Pedido" | Elige la hoja por encabezados de pedido reconocibles | `c313337` |
+| 9 | Un artículo repetido en el Excel chocaba con la regla única y tiraba abajo todo el pedido | Suma las cantidades repetidas | `c313337` |
+| 10 | Reimportar el mismo archivo mostraba un "pedido creado" falso | Avisa que el pedido ya existía y enlaza a él | `c313337` |
+
+### 7.3 Bot de WhatsApp
+
+| # | Qué pasaba | Cómo se corrigió | Commit |
+|---|---|---|---|
+| 11 | "hoy" y "ayer" apuntaban a una fecha fija (`2026-10-18`) | Usa la fecha actual de Argentina | `109748e` |
+| 12 | Podía dar números incompletos sin avisar cuando la sincronización no cubría el período | Avisa en la respuesta | `20b7b9f`, `d4d63cd` |
+| 13 | Los avisos de datos desactualizados se calculaban pero no se mostraban en las métricas | Se muestran | `d4d63cd` |
+| 14 | Podía interpretar mal los productos nombrados en audios o textos sucios, y no dejaba clara la equivalencia entre unidades y bultos | Nuevo buscador de coincidencias y equivalencia explícita en las explicaciones | `20b7b9f` |
+| 15 | Una respuesta corta después de una consulta de métricas no conservaba el contexto, y "no vendimos nada", "no hubo ventas" y "sin ventas" no se trataban como pedido de resumen | Se conserva el contexto y se reconocen esas frases | `d52efd0` |
+| 16 | "1 bultos" en plural y períodos con formato `aaaa-mm-dd` | "1 bulto" y fechas `dd/mm/aaaa` | `d52efd0` |
+
+### 7.4 Lógica del front
+
+| # | Dónde | Qué pasaba | Cómo se corrigió | Commit |
+|---|---|---|---|---|
+| 17 | Resumen, "Estado de stock" | La lista iba por saldo de menor a mayor: VIRTUAL (-308.324) y ENVÍOS aparecían arriba, aunque no figuran en ningún pedido | Primero los productos pedidos, después el resto | `46e351f` |
+| 18 | Stock base y Abastecimiento | El orden no tenía relación con lo que se usa | Primero los productos pedidos | `46e351f` |
+| 19 | Mis pedidos, buscador | Buscar `5` devolvía todos los pedidos: comparaba contra los nombres de los 50 a 154 productos de cada pedido | Solo números: número de pedido o artículo exacto | `46e351f` |
+| 20 | Mis pedidos, buscador | Filtraba en cada tecla, dejando resultados viejos en pantalla | Espera 350 ms después de tipear | `46e351f` |
+| 21 | Mis pedidos y Abastecimiento | Una respuesta lenta podía pisar a una más nueva | Se descartan las respuestas viejas | `46e351f` |
+| 22 | Búsqueda de pedidos | `%` y `_` se tomaban como comodines (un `_` solo coincidía con todo) | Se tratan como texto normal | `46e351f` |
+| 23 | Stock base | Los botones "Guardar" se veían activos (rojos) en todas las filas aunque no hubiera cambios | Apagados hasta editar la fila | `46e351f` |
+
+### 7.5 Interfaz y accesibilidad
+
+| # | Dónde | Qué pasaba | Cómo se corrigió | Commit |
+|---|---|---|---|---|
+| 24 | Mis pedidos y Stock base | La tabla tenía un ancho mínimo forzado (1170 px y 1120 px), obligaba a mover la pantalla de izquierda a derecha | Tablas fluidas con columnas que se ocultan según el ancho | `46e351f` |
+| 25 | Todas las pantallas con paginación | El "1 / 81" quedaba aplastado entre botones sin estilo | Paginación nueva con botones tipo píldora | `46e351f` |
+| 26 | Reposición | Los botones de acciones flotaban en el medio, en dos filas y todos en verde fuerte | Una sola barra ordenada, con el botón principal en rojo | `46e351f` |
+| 27 | Stock base | La fórmula `Objetivo = máx(Demanda 10 días, Stock base)` era ilegible para el usuario final | Tres pasos en español simple (el cálculo no cambió) | `46e351f` |
+| 28 | Abastecimiento | Título pegado al texto, dos filas de filtros que hacían lo mismo, sucursal como "PV2" y textos crípticos ("Sin fila", "Historial", "Marcar revisado") | Filtros agrupados, "Centro" y "Jardín", textos claros | `46e351f` |
+| 29 | Todo el sistema | Hovers, pestañas y botones en azul o violeta en vez del rojo de marca | Rojo de marca; azul solo en títulos | `46e351f` |
+| 30 | Resumen | El texto secundario sobre los paneles rojos tenía contraste 2,9 a 1 (mínimo recomendado 4,5 a 1) | Texto blanco | `46e351f` |
+| 31 | Mis pedidos | Los filtros desplegables no mostraban el foco del teclado | Anillo de foco visible | `46e351f` |
+| 32 | Mis pedidos | El campo de fecha de Planificación se veía desalineado, con borde de navegador | Estilo igual al de los filtros vecinos | `46e351f` |
+| 33 | Mis pedidos, en celular | La primera columna quedaba cortada a 170 px, el buscador de 430 px no se achicaba y el texto de ayuda de Abastecimiento tenía una sangría rara | Ancho libre en móvil | `46e351f` |
+| 34 | Login y cabecera | El PNG del logo tenía las esquinas negras opacas y pesaba 932 KB | Esquinas redondeadas y 69 KB | `46e351f` |
+| 35 | Mis pedidos | Cada fila repetía el texto "Reposición a depósito" y los botones llevaban emojis | Se quitaron | `46e351f` |
+
+### 7.6 Nota de datos: stock negativo (no es un error de la app)
+- En la tabla de saldos hay 535 filas negativas de unas 10.400. La app muestra el saldo tal cual llega del sistema de gestión, no lo calcula.
+- Causas probables: se vendió sin cargar la compra, artículos que no son mercadería (VIRTUAL, ENVÍOS), diferencias entre unidad y bulto y falta de ajustes de inventario. No se confirmó la causa de cada artículo.
+- Los artículos negativos no aparecen en los pedidos de Mónica ni contaminan las sugerencias de reposición, que dejan la sugerencia vacía cuando el stock es negativo.
+- Pendiente de decisión: excluir del dashboard los artículos que no son mercadería y hacer el ajuste de inventario en el sistema de gestión.
