@@ -159,6 +159,20 @@ describe("WhatsApp NLP Router & Intent Parsing", () => {
       expect(resSemana.slots.periodType).toBe("this_week");
     });
 
+    it("routes negative sales assertions to metrics instead of product search", () => {
+      const cases = [
+        "hoy no vendi nada",
+        "hoy no se vendio nada",
+        "ayer no vendimos nada",
+        "hoy no hubo ventas de nada",
+      ];
+
+      for (const text of cases) {
+        const res = parseUserMessage(text, refDate);
+        expect(res.type).toBe("METRICS_SUMMARY");
+      }
+    });
+
     it("parses period comparison", () => {
       const res = parseUserMessage("Comparame este mes con el anterior", refDate);
       expect(res.type).toBe("METRICS_COMPARISON");

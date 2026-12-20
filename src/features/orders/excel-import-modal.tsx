@@ -39,7 +39,7 @@ export function ExcelImportModal({
   const [orderNotes, setOrderNotes] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [createdOrder, setCreatedOrder] = useState<{ id: number; orderNumber: number; totalUnits: number; itemsCount: number } | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<{ id: number; orderNumber: number; totalUnits: number; itemsCount: number; created: boolean } | null>(null);
 
   const resetAndClose = () => {
     setStep("UPLOAD");
@@ -256,11 +256,13 @@ export function ExcelImportModal({
         throw new Error(data.error || "Error al crear el pedido desde Excel.");
       }
 
+      const wasCreated = data.created !== false;
       setCreatedOrder({
         id: data.id,
         orderNumber: data.order_number ?? data.id,
-        totalUnits: data.total_units || totalUnitsCalculated,
-        itemsCount: data.items_count || validItems.length,
+        totalUnits: wasCreated ? data.total_units || totalUnitsCalculated : 0,
+        itemsCount: wasCreated ? data.items_count || validItems.length : 0,
+        created: wasCreated,
       });
 
       if (onOrderCreated) {
@@ -427,7 +429,7 @@ export function ExcelImportModal({
                   href="/api/orders/import-excel/template"
                   download="plantilla_pedido_kioskero.xlsx"
                   style={{
-                    color: "#0369a1",
+                    color: "#d90f1b",
                     textDecoration: "underline",
                     fontSize: "0.82rem",
                     fontWeight: 600,
@@ -489,9 +491,9 @@ export function ExcelImportModal({
                 <span>Listos para pedir</span>
                 <strong style={{ color: "#166534" }}>{validItems.length} productos</strong>
               </div>
-              <div className="confirm-pill" style={{ background: "#eff6ff", borderColor: "#bfdbfe" }}>
+              <div className="confirm-pill" style={{ background: "#fff1f2", borderColor: "#fecdd3" }}>
                 <span>Unidades totales</span>
-                <strong style={{ color: "#1e40af" }}>{unitsFmt.format(totalUnitsCalculated)} u.</strong>
+                <strong style={{ color: "#a80c16" }}>{unitsFmt.format(totalUnitsCalculated)} u.</strong>
               </div>
               {warningItems.length > 0 && (
                 <div className="confirm-pill" style={{ background: "#fffbeb", borderColor: "#fde68a" }}>
@@ -883,12 +885,18 @@ export function ExcelImportModal({
         {/* STEP 4: SUCCESS */}
         {step === "SUCCESS" && createdOrder && (
           <div style={{ padding: "2.5rem 1rem", textAlign: "center", display: "grid", gap: "1rem" }}>
-            <div style={{ fontSize: "3.5rem" }}>🎉</div>
-            <h2 style={{ margin: 0, color: "#166534", fontSize: "1.5rem" }}>
-              ¡Pedido #{createdOrder.orderNumber} creado exitosamente!
+            <div style={{ fontSize: "3.5rem" }}>{createdOrder.created ? "🎉" : "ℹ️"}</div>
+            <h2 style={{ margin: 0, color: createdOrder.created ? "#166534" : "#a80c16", fontSize: "1.5rem" }}>
+              {createdOrder.created
+                ? `¡Pedido #${createdOrder.orderNumber} creado exitosamente!`
+                : `Este archivo ya fue importado antes`}
             </h2>
             <p style={{ margin: 0, color: "#475569", fontSize: "0.95rem" }}>
-              Se generó la solicitud confirmada a Depósito con <strong>{createdOrder.itemsCount} productos</strong> por un total de <strong>{unitsFmt.format(createdOrder.totalUnits)} unidades</strong>.
+              {createdOrder.created ? (
+                <>Se generó la solicitud confirmada a Depósito con <strong>{createdOrder.itemsCount} productos</strong> por un total de <strong>{unitsFmt.format(createdOrder.totalUnits)} unidades</strong>.</>
+              ) : (
+                <>No se creó un pedido nuevo para evitar duplicados. El pedido original es el <strong>#{createdOrder.orderNumber}</strong>.</>
+              )}
             </p>
 
             <div

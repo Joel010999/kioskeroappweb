@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseUserMessage } from "./router";
+import { buildPeriod, parseUserMessage } from "./router";
 import {
   clearAllLastFulfilledContexts,
   clearAllPaginatedLists,
   clearAllPendingClarifications,
   getPendingClarification,
+  resolveContextualCorrection,
   resolvePendingClarification,
+  setLastFulfilledContext,
   setPendingClarification,
 } from "./context";
 import { processIncomingMessage } from "./processor";
@@ -115,6 +117,19 @@ vi.mock("./queries", () => ({
   queryRecentOrders: vi.fn().mockResolvedValue({ total: 1, rows: [] }),
   querySupplierProducts: vi.fn().mockResolvedValue({ supplierName: "Arcor", products: [] }),
   queryProductSupplier: vi.fn().mockResolvedValue({ articleId: 1052, description: "Bon o Bon", suppliers: [] }),
+  queryPeriodOverview: vi.fn().mockImplementation(async (period: any, branchId?: number) => ({
+    branchName: branchId === 3 ? "Jardín" : "Centro",
+    periodLabel: `${period.from} al ${period.to}`,
+    freshnessWarning: null,
+    net_units: 10,
+    movements: 2,
+    variation_vs_previous_percent: null,
+    previous_net_units: 0,
+    stock_total: 100,
+    products_without_stock: 2,
+    active_products: 50,
+    last_updated_at: null,
+  })),
   queryMetricsSummary: vi.fn().mockResolvedValue({ totalMovements: 100 }),
   queryPeriodComparison: vi.fn().mockResolvedValue({}),
   queryTopProducts: vi.fn().mockResolvedValue({ branchName: "Centro", products: [] }),
@@ -707,6 +722,64 @@ describe("Renderbyte — Evolución Inteligente del Bot de WhatsApp", () => {
       expect(mockSendDoc).toHaveBeenCalledTimes(1);
       expect(mockSendDoc.mock.calls[0][1].fileName).toContain("JARDIN");
       expect(mockSendDoc.mock.calls[0][1].fileName).toContain("CIGARRILLOS");
+    });
+
+    it("10b. Contextual metrics corrections preserve or update period and branch", () => {
+      setLastFulfilledContext(testPhone, {
+        intentType: "METRICS_SUMMARY",
+        slots: {
+          period: buildPeriod("2026-10-18", "2026-10-18"),
+          periodType: "today",
+          periodLabel: "Hoy",
+          branchTarget: "CENTRO",
+          branchId: 2,
+        },
+      });
+
+      const negativeInitial = parseUserMessage("no vendi nada", refDate);
+      const negativeCorrection = resolveContextualCorrection(testPhone, "no vendi nada", negativeInitial);
+      expect(negativeCorrection?.type).toBe("METRICS_SUMMARY");
+      expect(negativeCorrection?.slots.periodType).toBe("today");
+      expect(negativeCorrection?.slots.period?.from).toBe("2026-10-18");
+      expect(negativeCorrection?.slots.branchTarget).toBe("CENTRO");
+
+      const periodInitial = parseUserMessage("ayer", refDate);
+      const periodCorrection = resolveContextualCorrection(testPhone, "ayer", periodInitial);
+      expect(periodCorrection?.type).toBe("METRICS_SUMMARY");
+      expect(periodCorrection?.slots.periodType).toBe("yesterday");
+      expect(periodCorrection?.slots.period?.from).toBe("2026-10-17");
+
+      const branchInitial = parseUserMessage("en jardin", refDate);
+      const branchCorrection = resolveContextualCorrection(testPhone, "en jardin", branchInitial);
+      expect(branchCorrection?.type).toBe("METRICS_SUMMARY");
+      expect(branchCorrection?.slots.branchTarget).toBe("JARDIN");
+      expect(branchCorrection?.slots.branchId).toBe(3);
+      expect(branchCorrection?.slots.periodType).toBe("today");
+    });
+
+    it("10c. Processor applies contextual metrics corrections end-to-end", async () => {
+      const mockSendText = vi.fn().mockResolvedValue({ success: true, messageId: "txt_metrics_ctx" });
+
+      const first = await processIncomingMessage({
+        messageId: "msg_metrics_ctx_first",
+        senderPhone: testPhone,
+        textBody: "ventas de hoy",
+        configuredAllowedEnv: testPhone,
+        sendMessageFn: mockSendText,
+      });
+      expect(first.intent).toBe("METRICS_SUMMARY");
+
+      const followUp = await processIncomingMessage({
+        messageId: "msg_metrics_ctx_followup",
+        senderPhone: testPhone,
+        textBody: "ayer",
+        configuredAllowedEnv: testPhone,
+        sendMessageFn: mockSendText,
+      });
+
+      expect(followUp.processed).toBe(true);
+      expect(followUp.intent).toBe("METRICS_SUMMARY");
+      expect(followUp.replyText).toContain("Resumen Operativo");
     });
 
     it("11. Branch typo tolerance ('cetro' -> Centro, 'jardi' -> Jardín)", () => {

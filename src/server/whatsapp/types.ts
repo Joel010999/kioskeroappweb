@@ -9,6 +9,7 @@ export type IntentType =
   | "INVENTORY_EXCEL"
   | "REPLENISHMENT"
   | "REPLENISHMENT_EXCEL"
+  | "EXPLAIN_SUGGESTION"
   | "ORDERS_RECENT"
   | "ORDER_DETAIL"
   | "ORDERS_PENDING"
@@ -41,6 +42,7 @@ export type ParsedSlots = {
   branchId?: number; // 1: Depósito, 2: Centro, 3: Jardín
   productSearch?: string;
   articleId?: number;
+  mentionedQuantity?: number;
   orderNumber?: number;
   supplierSearch?: string;
   supplierCode?: string;

@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { activityActorLabel } from "./activity";
 import {
   branchDisplayName,
@@ -9,6 +9,7 @@ import {
 } from "@/features/navigation/operations-navigation";
 import { downloadOrderExcel } from "@/features/excel/order-export";
 import { ExcelImportModal } from "./excel-import-modal";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type Status =
   | "DRAFT"
@@ -127,8 +128,7 @@ function Header({
   return (
     <header className="orders-topbar">
       <a className="brand" href="/dashboard">
-        <span>LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-        </span>
+        <BrandLogo sub="Panel de operación" />
       </a>
       <OperationsNavigation
         role={active === "warehouse" ? "WAREHOUSE" : "PV"}
@@ -160,12 +160,19 @@ export function OrdersClient({
   const [origin, setOrigin] = useState(warehouse ? "" : String(branchId));
   const [planning, setPlanning] = useState("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [showImportExcelModal, setShowImportExcelModal] = useState(false);
   const selected = filters.find((item) => item.value === filter);
+  const requestId = useRef(0);
   const load = async () => {
+    const id = ++requestId.current;
     try {
       const params = new URLSearchParams({ limit: "20", page: String(page) });
       if (warehouse) {
@@ -178,19 +185,21 @@ export function OrdersClient({
       }
       if (warehouse && origin) params.set("origin_branch_id", origin);
       if (planning) params.set("planning_date", planning);
-      if (search) params.set("search", search);
+      if (debouncedSearch) params.set("search", debouncedSearch);
       const result = await api(`/api/orders?${params}`);
+      if (id !== requestId.current) return;
       setRows(result.rows);
       setTotal(result.total);
       setSummary(result.summary ?? null);
       setError(null);
     } catch (cause) {
+      if (id !== requestId.current) return;
       setError((cause as Error).message);
     }
   };
   useEffect(() => {
     void load();
-  }, [filter, origin, planning, search, page]);
+  }, [filter, origin, planning, debouncedSearch, page]);
   const exportOrderFromList = async (order: Order) => {
     try {
       const fullOrder = await api(`/api/orders/${order.id}`);
@@ -332,12 +341,11 @@ export function OrdersClient({
       )}
 
       <section className="orders-controls">
-        <label className="search">
-          <span>Buscar</span>
+        <label className="search"><svg className="search-hint" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input
             value={search}
             onChange={(event) => reset(setSearch, event.target.value)}
-            placeholder="Buscar por nº (#21), artículo o descripción..."
+            placeholder="Nº de pedido, artículo o descripción" aria-label="Buscar pedido"
           />
         </label>
         <label className="filter-select">
@@ -433,7 +441,7 @@ export function OrdersClient({
                       <strong>#{order.order_number ?? order.id}</strong>
                       <small>
                         {order.item_count} producto
-                        {order.item_count === 1 ? "" : "s"} · Reposición a depósito
+                        {order.item_count === 1 ? "" : "s"}
                       </small>
                     </td>
                     <td data-label="Sucursal">
@@ -497,7 +505,7 @@ export function OrdersClient({
                           onClick={() => void exportOrderFromList(order)}
                           title={`Exportar pedido #${order.order_number ?? order.id} a Excel (.xlsx)`}
                         >
-                          📊 Excel
+                          Excel
                         </button>
                       </div>
                     </td>

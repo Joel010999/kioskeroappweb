@@ -56,6 +56,7 @@ import {
   queryProductSupplier,
   queryRecentOrders,
   queryReplenishment,
+  queryExplainSuggestion,
   queryReplenishmentExcelData,
   queryStockAlerts,
   querySupplierProducts,
@@ -66,12 +67,16 @@ import {
   type ProductStockItem,
 } from "./queries";
 import { sendWhatsAppDocument, sendWhatsAppMessage } from "./client";
+import { interpretMessage, transcribeAudio, isOpenAiConfigured } from "@/server/ai/openai";
+import { formatQuantityWithPackage } from "@/server/analytics/explain-replenishment";
 
 export type ProcessMessageInput = {
   messageId: string;
   senderPhone: string;
   replyTo?: string;
   textBody?: string;
+  audioBuffer?: Buffer;
+  audioMimetype?: string;
   senderName?: string;
   configuredAllowedEnv?: string;
   sendMessageFn?: typeof sendWhatsAppMessage;
@@ -199,7 +204,7 @@ function formatPaginatedListPage(
 export async function processIncomingMessage(
   input: ProcessMessageInput
 ): Promise<ProcessMessageResult> {
-  const { messageId, senderPhone, textBody = "", senderName } = input;
+  const { messageId, senderPhone, senderName } = input;
   const replyTarget = input.replyTo || senderPhone;
   const sendFn = input.sendMessageFn ?? sendWhatsAppMessage;
   const sendDocFn = input.sendDocumentFn ?? sendWhatsAppDocument;
@@ -212,6 +217,26 @@ export async function processIncomingMessage(
   }
 
   console.log(`[WHATSAPP PROCESSOR] Processing message id=${messageId} from ${maskPhone(senderPhone)}`);
+
+  // 1b. Mensajes de audio: transcribir con IA y continuar como texto
+  let textBody = input.textBody ?? "";
+  if (!textBody.trim() && input.audioBuffer && input.audioMimetype) {
+    if (!isOpenAiConfigured()) {
+      const replyText = "🎙️ Recibí tu audio pero todavía no tengo habilitada la transcripción de audios. Escribime la consulta por texto.";
+      await sendFn(replyTarget, replyText);
+      await markMessageProcessed(messageId, "AUDIO_UNAVAILABLE");
+      return { processed: true, intent: "AUDIO_UNAVAILABLE" as never, replyText };
+    }
+    const transcription = await transcribeAudio(input.audioBuffer, input.audioMimetype);
+    if (!transcription) {
+      const replyText = "🎙️ No pude entender el audio. ¿Me lo escribís por texto o mandás el audio de nuevo?";
+      await sendFn(replyTarget, replyText);
+      await markMessageProcessed(messageId, "AUDIO_TRANSCRIPTION_FAILED");
+      return { processed: true, intent: "AUDIO_TRANSCRIPTION_FAILED" as never, replyText };
+    }
+    console.log(`[WHATSAPP PROCESSOR] Audio transcrito: "${transcription.slice(0, 80)}"`);
+    textBody = transcription;
+  }
 
   // 2. Authorization check
   const senderContext = await getSenderContext(senderPhone, senderName, input.configuredAllowedEnv);
@@ -265,6 +290,7 @@ export async function processIncomingMessage(
   }
 
   let intent: ParsedIntent;
+  let usedAiFallback = false;
   const clarificationResult = resolvePendingClarification(senderPhone, textBody);
 
   if (clarificationResult.type === "RESOLVED") {
@@ -291,6 +317,41 @@ export async function processIncomingMessage(
     const baseIntent = parseUserMessage(textBody);
     const contextualIntent = resolveContextualCorrection(senderPhone, textBody, baseIntent);
     intent = contextualIntent || baseIntent;
+
+    // Fallback de IA: si las reglas no entendieron el mensaje, la IA interpreta la intención.
+    // La IA solo interpreta; los números siempre los calculan las consultas determinísticas.
+    if (intent.type === "UNKNOWN" && isOpenAiConfigured() && textBody.trim()) {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const ai = await interpretMessage(textBody, today);
+        if (ai && ai.intent && ai.intent !== "UNKNOWN") {
+          const branchId = ai.branch === "CENTRO" ? 2 : ai.branch === "JARDIN" ? 3 : ai.branch === "DEPOSITO" ? 1 : undefined;
+          intent = {
+            type: ai.intent as typeof intent.type,
+            rawText: textBody,
+            slots: {
+              ...intent.slots,
+              branchTarget: (ai.branch ?? intent.slots.branchTarget) as typeof intent.slots.branchTarget,
+              branchId: branchId ?? intent.slots.branchId,
+              productSearch: ai.productSearch ?? intent.slots.productSearch,
+              mentionedQuantity: ai.mentionedQuantity ?? intent.slots.mentionedQuantity,
+              orderNumber: ai.orderNumber ?? intent.slots.orderNumber,
+              supplierSearch: ai.supplierSearch ?? intent.slots.supplierSearch,
+              rubroSearch: ai.rubroSearch ?? intent.slots.rubroSearch,
+              targetRubro: ai.rubroSearch ?? intent.slots.targetRubro,
+              wantsExcel: ai.wantsExcel ?? intent.slots.wantsExcel,
+            },
+            confidence: 0.75,
+          };
+          usedAiFallback = true;
+          console.log(`[WHATSAPP PROCESSOR] AI fallback resolved intent: ${intent.type}`);
+        }
+      } catch (error) {
+        console.error("[WHATSAPP PROCESSOR] AI fallback failed, staying UNKNOWN", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   console.log(`[WHATSAPP PROCESSOR] Intent resolved: ${intent.type} for id=${messageId}`);
@@ -745,6 +806,74 @@ export async function processIncomingMessage(
       case "SYSTEM_HEALTH": {
         const healthData = await querySystemHealthStatus(intent.slots.branchId);
         replyText = formatSystemHealthResponse(healthData);
+        break;
+      }
+
+      case "EXPLAIN_SUGGESTION": {
+        const branchId = intent.slots.branchId ?? 2;
+        let result = await queryExplainSuggestion(
+          {
+            productSearch: intent.slots.productSearch,
+            articleId: intent.slots.articleId,
+            mentionedQuantity: intent.slots.mentionedQuantity,
+          },
+          branchId,
+        );
+
+        if (!result.found && !usedAiFallback && isOpenAiConfigured() && textBody.trim()) {
+          try {
+            const today = new Date().toISOString().slice(0, 10);
+            const ai = await interpretMessage(textBody, today);
+            if (ai?.intent === "EXPLAIN_SUGGESTION" && ai.productSearch) {
+              const retry = await queryExplainSuggestion(
+                {
+                  productSearch: ai.productSearch,
+                  articleId: intent.slots.articleId,
+                  mentionedQuantity: ai.mentionedQuantity ?? intent.slots.mentionedQuantity,
+                },
+                branchId,
+              );
+              if (retry.found || retry.candidates?.length) {
+                result = retry;
+                intent.slots.productSearch = ai.productSearch;
+                intent.slots.mentionedQuantity = ai.mentionedQuantity ?? intent.slots.mentionedQuantity;
+                console.log("[WHATSAPP PROCESSOR] AI second-chance extraction improved EXPLAIN_SUGGESTION product search");
+              }
+            }
+          } catch (error) {
+            console.error("[WHATSAPP PROCESSOR] AI second-chance extraction failed", {
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+
+        if (result.found) {
+          replyText = result.explanation;
+        } else if (result.reason === "AMBIGUOUS" && result.candidates?.length) {
+          const candidates = result.candidates;
+          const list = candidates
+            .map((c, i) => {
+              const quantity = c.suggestedQuantity !== null && c.suggestedQuantity > 0
+                ? ` — sugiere ${formatQuantityWithPackage(c.suggestedQuantity, c.packageUnits)}`
+                : "";
+              return `${i + 1}. *${c.description}*${quantity}`;
+            })
+            .join("\n");
+          setPendingClarification(senderPhone, {
+            intentType: "EXPLAIN_SUGGESTION",
+            slots: {
+              ...intent.slots,
+              disambiguationCandidates: candidates.map((c) => ({ id: c.articleId, label: c.description })),
+            },
+            clarificationType: "PRODUCT_DISAMBIGUATION",
+          });
+          replyText = `Encontré varios productos posibles para *${intent.slots.productSearch ?? "esa consulta"}* en la reposición de esta semana:\n${list}\n\nRespondé con el número de la opción o escribí la variedad exacta.`;
+        } else if (result.candidates?.length) {
+          const list = result.candidates.map((c, i) => `${i + 1}. *${c.description}*`).join("\n");
+          replyText = `No encontré exactamente ese producto en la reposición de esta semana, pero quizás quisiste decir:\n${list}\n\nEscribime el nombre tal cual aparece y te explico la sugerencia.`;
+        } else {
+          replyText = `No encontré *${intent.slots.productSearch ?? "ese producto"}* en la lista de reposición de esta semana. Probá con el nombre más completo o el código del artículo.`;
+        }
         break;
       }
 

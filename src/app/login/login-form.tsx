@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 
 export function LoginForm() {
@@ -15,5 +16,16 @@ export function LoginForm() {
     if (!response.ok) { setError("Email o contraseña incorrectos."); setLoading(false); return; }
     router.replace("/dashboard"); router.refresh();
   }
-  return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, background: "#f2f5f7" }}><form onSubmit={submit} style={{ width: "min(100%, 360px)", display: "grid", gap: 16, padding: 28, background: "white", border: "1px solid #d8e0e7", borderRadius: 12 }}><div><p style={{ margin: 0, color: "#5e6c78", fontSize: 13 }}>La Casa del Kioskero</p><h1 style={{ margin: "4px 0 0" }}>Ingresar</h1></div><label>Email<input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} style={{ width: "100%" }} /></label><label>Contraseña<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} style={{ width: "100%" }} /></label>{error && <p role="alert" style={{ margin: 0, color: "#b42318" }}>{error}</p>}<button disabled={loading} type="submit">{loading ? "Ingresando..." : "Ingresar"}</button></form></main>;
+  return (
+    <main className="login-shell">
+      <form className="login-card" onSubmit={submit}>
+        <Image className="login-logo" src="/logo.png" alt="La Casa del Kioskero" width={150} height={150} priority />
+        <div className="login-title"><p>Panel de operación</p><h1>Ingresar</h1></div>
+        <label>Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <label>Contraseña<input required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        {error && <p role="alert" className="login-error">{error}</p>}
+        <button className="login-submit" disabled={loading} type="submit">{loading ? "Ingresando..." : "Ingresar"}</button>
+      </form>
+    </main>
+  );
 }

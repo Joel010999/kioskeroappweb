@@ -26,6 +26,8 @@ describe("Catalog Tolerant Fuzzy Search & Commercial Aliases", () => {
       expect(canonicalizeCommercialBrand("philip moris")).toBe("philip morris");
       expect(canonicalizeCommercialBrand("chocotorta")).toBe("chocolinas");
       expect(canonicalizeCommercialBrand("bagio")).toBe("baggio");
+      expect(canonicalizeCommercialBrand("baggios")).toBe("baggio");
+      expect(canonicalizeCommercialBrand("jugos baggios")).toBe("baggio");
     });
   });
 
@@ -74,6 +76,15 @@ describe("Catalog Tolerant Fuzzy Search & Commercial Aliases", () => {
         "Arcor"
       );
       expect(match.score).toBeGreaterThan(0.7);
+    });
+
+
+    it("matches plural Baggio references through the canonical brand alias", () => {
+      const match = calculateProductSimilarity(
+        "jugos baggios",
+        "BAGGIO 200cc DURAZNO (18)",
+      );
+      expect(match.score).toBeGreaterThan(0.8);
     });
 
     it("yields low confidence for completely different products", () => {

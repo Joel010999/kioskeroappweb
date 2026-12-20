@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { OperationsNavigation } from "@/features/navigation/operations-navigation";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type ConfigState = "ALL" | "CONFIGURED" | "UNCONFIGURED" | "ZERO";
 
@@ -375,10 +376,7 @@ export function BaseStockClient({
     <main className="orders-shell replenishment-review-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard">
-          <span>
-            LA CASA DEL KIOSKERO
-            <span className="brand-sub">Stock base por sucursal</span>
-          </span>
+          <BrandLogo sub="Stock base por sucursal" />
         </Link>
         <OperationsNavigation role="PV" branchId={branchId} />
       </header>
@@ -390,16 +388,18 @@ export function BaseStockClient({
           </Link>
           <h1>Stock base de exhibición</h1>
           <p>
-            Definí el stock mínimo que querés mantener visible en góndola por artículo y
-            sucursal. Complementa las estadísticas de venta usando siempre el mayor valor
-            entre demanda proyectada y stock base.
+            Acá definís cuántas unidades de cada producto querés tener siempre en la
+            góndola. El sistema lo tiene en cuenta al armar el pedido de reposición.
           </p>
         </div>
 
-        <aside className="review-method">
-          <strong>Fórmula combinada</strong>
-          <span>Objetivo = máx(Demanda 10 días, Stock base)</span>
-          <span>Sugerido = máx(0, Objetivo − (Actual + Pendiente))</span>
+        <aside className="review-method base-stock-method">
+          <strong>¿Cómo se calcula la sugerencia?</strong>
+          <ol>
+            <li>El sistema mira cuánto se vende de cada producto en 10 días.</li>
+            <li>Lo compara con el mínimo que vos configurás acá y usa el número más alto de los dos.</li>
+            <li>Si lo que tenés no alcanza para cubrirlo, te sugiere pedir la diferencia.</li>
+          </ol>
         </aside>
       </section>
 

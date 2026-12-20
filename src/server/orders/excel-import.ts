@@ -115,6 +115,40 @@ export function isCategorySeparatorRow(row: any[]): boolean {
 /**
  * Lee y analiza un archivo Excel o CSV para pedidos.
  */
+
+const codePatterns = [/^(?:art[ií]culo|art|c[oó]d(?:igo)?|cod_articulo|id|item|sku)$/i];
+const descPatterns = [/^(?:descri(?:pci[oó]n)?|producto|nombre|detalle|articulo)$/i];
+const qtyPatterns = [/^(?:pedido|cantidad|solicitada|cant|cant\.|unidades|a pedir|cant_pedida|ped)$/i];
+
+function detectHeaderColumns(rawAoa: any[][]): { headerRowIndex: number; codeCol: number; descCol: number; qtyCol: number } | null {
+  for (let r = 0; r < Math.min(rawAoa.length, 10); r++) {
+    const row = rawAoa[r];
+    if (!row || !Array.isArray(row)) continue;
+
+    let cCandidate = -1;
+    let dCandidate = -1;
+    let qCandidate = -1;
+
+    for (let c = 0; c < row.length; c++) {
+      const cellVal = row[c] ? String(row[c]).trim().toLowerCase() : "";
+      if (!cellVal) continue;
+
+      if (codePatterns.some((p) => p.test(cellVal))) {
+        cCandidate = c;
+      } else if (descPatterns.some((p) => p.test(cellVal))) {
+        dCandidate = c;
+      } else if (qtyPatterns.some((p) => p.test(cellVal))) {
+        qCandidate = c;
+      }
+    }
+
+    if ((cCandidate !== -1 && qCandidate !== -1) || (cCandidate !== -1 && dCandidate !== -1) || (dCandidate !== -1 && qCandidate !== -1)) {
+      return { headerRowIndex: r, codeCol: cCandidate, descCol: dCandidate, qtyCol: qCandidate };
+    }
+  }
+  return null;
+}
+
 export function parseOrderExcel(buffer: Buffer, filename: string): {
   sheetName: string;
   columnsDetected: {
@@ -159,18 +193,37 @@ export function parseOrderExcel(buffer: Buffer, filename: string): {
     throw new RequestValidationError("El archivo Excel no contiene hojas de cálculo.");
   }
 
-  // Buscar la primera hoja que contenga datos
+  // Elegir la hoja que tiene encabezados de pedido reconocibles (Código/Descripción/Cantidad).
+  // Las hojas auxiliares como "Instrucciones" no los tienen y se descartan aunque tengan más filas.
   let activeSheetName = wb.SheetNames[0];
   let ws = wb.Sheets[activeSheetName];
   let rawAoa = xlsx.utils.sheet_to_json<any[]>(ws, { header: 1 });
 
-  for (const sheet of wb.SheetNames) {
-    const candidateWs = wb.Sheets[sheet];
-    const candidateData = xlsx.utils.sheet_to_json<any[]>(candidateWs, { header: 1 });
-    if (candidateData.length > rawAoa.length) {
-      activeSheetName = sheet;
-      ws = candidateWs;
-      rawAoa = candidateData;
+  let detected = detectHeaderColumns(rawAoa);
+  if (!detected) {
+    for (const sheet of wb.SheetNames) {
+      const candidateData = xlsx.utils.sheet_to_json<any[]>(wb.Sheets[sheet], { header: 1 });
+      const candidateDetection = detectHeaderColumns(candidateData);
+      if (candidateDetection) {
+        activeSheetName = sheet;
+        ws = wb.Sheets[sheet];
+        rawAoa = candidateData;
+        detected = candidateDetection;
+        break;
+      }
+    }
+  }
+
+  if (!detected) {
+    // Sin encabezados reconocibles en ninguna hoja: usar la de más filas como antes.
+    for (const sheet of wb.SheetNames) {
+      const candidateWs = wb.Sheets[sheet];
+      const candidateData = xlsx.utils.sheet_to_json<any[]>(candidateWs, { header: 1 });
+      if (candidateData.length > rawAoa.length) {
+        activeSheetName = sheet;
+        ws = candidateWs;
+        rawAoa = candidateData;
+      }
     }
   }
 
@@ -184,45 +237,10 @@ export function parseOrderExcel(buffer: Buffer, filename: string): {
   }
 
   // Detección de encabezados de columnas
-  let headerRowIndex = -1;
-  let codeCol = -1;
-  let descCol = -1;
-  let qtyCol = -1;
-
-  const codePatterns = [/^(?:art[ií]culo|art|c[oó]d(?:igo)?|cod_articulo|id|item|sku)$/i];
-  const descPatterns = [/^(?:descri(?:pci[oó]n)?|producto|nombre|detalle|articulo)$/i];
-  const qtyPatterns = [/^(?:pedido|cantidad|solicitada|cant|cant\.|unidades|a pedir|cant_pedida|ped)$/i];
-
-  for (let r = 0; r < Math.min(rawAoa.length, 10); r++) {
-    const row = rawAoa[r];
-    if (!row || !Array.isArray(row)) continue;
-
-    let cCandidate = -1;
-    let dCandidate = -1;
-    let qCandidate = -1;
-
-    for (let c = 0; c < row.length; c++) {
-      const cellVal = row[c] ? String(row[c]).trim().toLowerCase() : "";
-      if (!cellVal) continue;
-
-      if (codePatterns.some((p) => p.test(cellVal))) {
-        cCandidate = c;
-      } else if (descPatterns.some((p) => p.test(cellVal))) {
-        dCandidate = c;
-      } else if (qtyPatterns.some((p) => p.test(cellVal))) {
-        qCandidate = c;
-      }
-    }
-
-    // Si encontramos al menos 2 columnas reconocibles o la columna de cantidad y otra
-    if ((cCandidate !== -1 && qCandidate !== -1) || (cCandidate !== -1 && dCandidate !== -1) || (dCandidate !== -1 && qCandidate !== -1)) {
-      headerRowIndex = r;
-      codeCol = cCandidate;
-      descCol = dCandidate;
-      qtyCol = qCandidate;
-      break;
-    }
-  }
+  let headerRowIndex = detected?.headerRowIndex ?? -1;
+  let codeCol = detected?.codeCol ?? -1;
+  let descCol = detected?.descCol ?? -1;
+  let qtyCol = detected?.qtyCol ?? -1;
 
   // Si no se reconoció una fila de encabezados por texto, inferir por la estructura común de Kioskero
   // (Formato PEDIDO CENTRO: Col 0: articulo, Col 1: descri, Col 3: stock, Col 4: PEDIDO)
@@ -574,10 +592,19 @@ export async function confirmOrderFromExcel(
   const effectiveBranchId = branchId ?? scope.branchId;
   const effectiveTargetSupplier = targetSupplierParam || targetSupplier;
 
-  const validItems = items.filter((i) => i.article_id > 0 && i.requested_quantity > 0);
-  if (!validItems.length) {
+  const filteredItems = items.filter((i) => i.article_id > 0 && i.requested_quantity > 0);
+  if (!filteredItems.length) {
     throw new RequestValidationError("Debe incluir al menos un producto con cantidad mayor a cero.");
   }
+
+  // Consolidar artículos repetidos en el archivo: una sola línea de pedido por artículo,
+  // sumando las cantidades. Sin esto, la restricción única de (order_id, article_id)
+  // rechazaba el segundo renglón y se perdía el pedido completo.
+  const quantitiesByArticle = new Map<number, number>();
+  for (const item of filteredItems) {
+    quantitiesByArticle.set(item.article_id, (quantitiesByArticle.get(item.article_id) ?? 0) + item.requested_quantity);
+  }
+  const validItems = [...quantitiesByArticle.entries()].map(([article_id, requested_quantity]) => ({ article_id, requested_quantity }));
 
   return withTransaction(async (client) => {
     const idempotencyKey = `excel-import:${idempotencyToken}`;

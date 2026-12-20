@@ -288,7 +288,7 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     });
 
     const mainSql = sqlLog[0];
-    // 1. yoy_metrics calcula la tupla completa
+    // 1. metrics_agg calcula la tupla completa de ambas ventanas en una sola pasada
     expect(mainSql).toContain("AS yoy_active_weeks");
     expect(mainSql).toContain("AS weekly_demand_yoy");
     expect(mainSql).toContain("AS weekly_average_yoy");
@@ -297,12 +297,12 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
 
     // 2. metrics selecciona la tupla coherente de la ventana ganadora
     expect(mainSql).toContain(
-      "CASE WHEN COALESCE(ym.weekly_demand_yoy, 0) > cm.weekly_demand",
+      "CASE WHEN COALESCE(ma.weekly_demand_yoy, 0) > ma.weekly_demand",
     );
-    expect(mainSql).toContain("THEN COALESCE(ym.yoy_active_weeks, 0)");
-    expect(mainSql).toContain("THEN COALESCE(ym.weekly_average_yoy, 0)");
-    expect(mainSql).toContain("THEN COALESCE(ym.weekly_max_yoy, 0)");
-    expect(mainSql).toContain("THEN COALESCE(ym.weekly_min_yoy, 0)");
+    expect(mainSql).toContain("THEN COALESCE(ma.yoy_active_weeks, 0)");
+    expect(mainSql).toContain("THEN COALESCE(ma.weekly_average_yoy, 0)");
+    expect(mainSql).toContain("THEN COALESCE(ma.weekly_max_yoy, 0)");
+    expect(mainSql).toContain("THEN COALESCE(ma.weekly_min_yoy, 0)");
 
     // 3. Preserva cortes históricos, exclusión de pedidos pendientes y filtro temprano de proveedor
     expect(mainSql).toContain("branch_product_history_cutoffs");

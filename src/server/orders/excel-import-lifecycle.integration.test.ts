@@ -222,7 +222,9 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
     expect(orderResult.created).toBe(true);
     expect(orderResult.id).toBe(1042);
     expect(orderResult.order_number).toBe(42);
-    expect(orderResult.items_count).toBe(5);
+    // El artículo 2222 aparece dos veces en el archivo (12 + 6 UNID):
+    // se consolida en una sola línea de 18 unidades. Quedan 4 líneas de pedido.
+    expect(orderResult.items_count).toBe(4);
 
     // 5a. Verificación del INSERT INTO orders:
     // - order_type = 'INTERNAL_REPLENISHMENT'
@@ -245,7 +247,12 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
 
     // 5c. Verificación de los renglones en order_items:
     const itemInserts = executedQueries.filter((q) => q.sql.includes("INSERT INTO order_items"));
-    expect(itemInserts.length).toBe(5);
+    expect(itemInserts.length).toBe(4);
+
+    // La línea consolidada del artículo 2222 suma ambas cantidades (12 + 6 = 18)
+    const aceiteInsert = itemInserts.find((q) => q.values.includes(2222));
+    expect(aceiteInsert).toBeDefined();
+    expect(aceiteInsert!.values).toContain(18);
 
     // 5d. REGLA CRÍTICA: Ninguna consulta debe modificar 'stock_levels_raw' (inventario)
     const stockMutations = executedQueries.filter(

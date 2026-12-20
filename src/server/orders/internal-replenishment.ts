@@ -111,7 +111,7 @@ export async function confirmInternalReplenishment(input: {
       ],
     );
     if (existing.rows[0])
-      return { id: Number(existing.rows[0].id), created: false };
+      return { id: Number(existing.rows[0].id), created: false, conflict: "EXISTING_WEEKLY_ORDER" as const };
 
     const orderNotes = input.targetSupplier
       ? `Solicitud semanal PV a depósito - Proveedor ${input.targetSupplier}`

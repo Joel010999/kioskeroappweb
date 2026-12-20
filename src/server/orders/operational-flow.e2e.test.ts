@@ -761,7 +761,9 @@ describe("isolated operational replenishment flow", () => {
     const first = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
     const duplicate = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
 
-    expect(duplicate).toEqual({ id: first.id, created: false });
+    // El fixture no persiste la clave de idempotencia, así que la segunda
+    // confirmación cae en el control de pedido activo de la semana.
+    expect(duplicate).toEqual({ id: first.id, created: false, conflict: "EXISTING_WEEKLY_ORDER" });
     expect(fixture.orders).toHaveLength(1);
 
     await changeStatus(pv1Scope, first.id, "CANCELLED", PV1_ACTOR);

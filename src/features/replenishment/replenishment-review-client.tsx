@@ -15,6 +15,7 @@ import {
 import { isSinRubro } from "@/server/catalog/rubros";
 import { getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
 import { ExcelImportModal } from "@/features/orders/excel-import-modal";
+import { BrandLogo } from "@/features/navigation/brand-logo";
 
 type Status =
   | "SUGGESTION_AVAILABLE"
@@ -876,8 +877,38 @@ export function ReplenishmentReviewClient({
         }),
       });
       const result = await response.json();
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 409 && result.error === "ORDER_ALREADY_EXISTS") {
+          setExistingOrder({
+            id: Number(result.order_id),
+            orderNumber: Number(result.order_number ?? result.order_id),
+            branchId,
+            planningDate,
+          });
+          setShowConfirmModal(false);
+          setError(
+            `Ya existe una solicitud activa para esta semana (#${result.order_number ?? result.order_id}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
+          );
+          return;
+        }
         throw new Error(result.error || "No pudimos confirmar la solicitud.");
+      }
+      if (result.created === false) {
+        // El servidor no creó ni agregó nada (reintento idempotente o pedido
+        // de la semana ya existente): conservar las cantidades ingresadas.
+        const existingId = Number(result.id);
+        setExistingOrder({
+          id: existingId,
+          orderNumber: Number(result.order_number ?? existingId),
+          branchId,
+          planningDate,
+        });
+        setShowConfirmModal(false);
+        setError(
+          `Ya existe una solicitud activa para esta semana (#${result.order_number ?? existingId}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
+        );
+        return;
+      }
       const returnedOrderNumber = result.order_number ?? result.id;
       const returnedId = result.id;
       setConfirmedOrder(returnedOrderNumber);
@@ -1090,9 +1121,7 @@ export function ReplenishmentReviewClient({
     <main className="orders-shell replenishment-review-shell">
       <header className="orders-topbar">
         <Link className="brand" href="/dashboard">
-          <span>
-            LA CASA DEL KIOSKERO<span className="brand-sub">Panel de operación</span>
-          </span>
+          <BrandLogo sub="Panel de operación" />
         </Link>
         <OperationsNavigation role="PV" branchId={authorizedBranchId} />
       </header>
@@ -1240,12 +1269,12 @@ export function ReplenishmentReviewClient({
           {/* Restore All Suggestions Button */}
           <button
             type="button"
-            className="order-export-btn"
+            className="order-secondary"
             onClick={() => setShowRestoreAllModal(true)}
             title="Restablecer todas las cantidades solicitadas a los valores sugeridos por el sistema"
             disabled={loading || !data || confirmedOrder !== null}
           >
-            🔄 Restaurar todas las sugeridas
+            Restaurar sugeridas
           </button>
 
           {/* Excel Export Button */}
@@ -1255,7 +1284,7 @@ export function ReplenishmentReviewClient({
             onClick={() => setShowExportModal(true)}
             title="Exportar productos del pedido a archivo Excel (.xlsx)"
           >
-            📥 Exportar a Excel
+            Exportar a Excel
           </button>
 
           {/* Excel Import Button */}
@@ -1265,13 +1294,13 @@ export function ReplenishmentReviewClient({
             onClick={() => setShowImportExcelModal(true)}
             title="Importar archivo Excel para generar pedido automáticamente"
           >
-            📥 Importar pedido desde Excel
+            Importar pedido desde Excel
           </button>
 
           {currentExistingOrder && (
             <Link
               className="order-primary"
-              href={`/orders/${currentExistingOrder.orderNumber}`}
+              href={`/orders/${currentExistingOrder.id}`}
             >
               Solicitud existente #{currentExistingOrder.orderNumber}
             </Link>

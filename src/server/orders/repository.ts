@@ -102,9 +102,28 @@ function automaticSuggestion(item: Suggestion) {
   return item.suggested_quantity !== null && item.status !== "MANUAL_REVIEW" && item.status !== "INSUFFICIENT_HISTORY";
 }
 
+function orderSearchTerm(search?: string): { term: string; numeric: boolean } | null {
+  if (!search) return null;
+  const term = search.trim().replace(/^#/, "");
+  if (!term) return null;
+  return { term, numeric: /^\d+$/.test(term) };
+}
+
+function orderSearchValue(search?: string): string | null {
+  const parsed = orderSearchTerm(search);
+  if (!parsed) return null;
+  return parsed.numeric ? parsed.term : `%${parsed.term.replace(/[!%_]/g, "!$&")}%`;
+}
+
+function orderSearchSql(param: string, search?: string): string {
+  const parsed = orderSearchTerm(search);
+  if (parsed?.numeric) return `o.id::text = ${param} OR COALESCE(o.order_number::text, '') = ${param} OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id=o.id AND si.article_id::text = ${param})`;
+  return `o.id::text ILIKE ${param} ESCAPE '!' OR COALESCE(o.order_number::text, '') ILIKE ${param} ESCAPE '!' OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id=o.id AND (si.article_id::text ILIKE ${param} ESCAPE '!' OR si.product_name_snapshot ILIKE ${param} ESCAPE '!'))`;
+}
+
 export async function listOrders(scope: Scope, options: { status?: OrderStatus; search?: string; from?: string; to?: string; limit: number; offset: number }) {
-  const values: unknown[] = [...scopeValues(scope), options.status ?? null, options.search ? `%${options.search}%` : null, options.from ?? null, options.to ?? null, options.limit, options.offset];
-  const where = `${scopeWhere} AND ($4::text IS NULL OR o.status=$4) AND ($5::text IS NULL OR o.id::text ILIKE $5 OR COALESCE(o.order_number::text, '') ILIKE $5 OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id=o.id AND si.product_name_snapshot ILIKE $5)) AND ($6::date IS NULL OR o.created_at >= $6::date) AND ($7::date IS NULL OR o.created_at < $7::date + interval '1 day')`;
+  const values: unknown[] = [...scopeValues(scope), options.status ?? null, orderSearchValue(options.search), options.from ?? null, options.to ?? null, options.limit, options.offset];
+  const where = `${scopeWhere} AND ($4::text IS NULL OR o.status=$4) AND ($5::text IS NULL OR ${orderSearchSql("$5", options.search)}) AND ($6::date IS NULL OR o.created_at >= $6::date) AND ($7::date IS NULL OR o.created_at < $7::date + interval '1 day')`;
   const result = await query<OrderRow>(`${orderSelect} WHERE ${where} GROUP BY o.id ORDER BY o.created_at DESC LIMIT $8 OFFSET $9`, values);
   const total = await query<{ count: string }>(`SELECT COUNT(*) AS count FROM orders o WHERE ${where}`, values.slice(0, 7));
   return { total: Number(total.rows[0].count), rows: result.rows.map(mapOrder) };
@@ -113,8 +132,8 @@ export async function listOrders(scope: Scope, options: { status?: OrderStatus; 
 export type WarehouseSummary = { pending: number; inPreparation: number; readyToDispatch: number; dispatched: number; completed: number };
 
 export async function listWarehouseOrders(options: { status?: OrderStatus; originBranchId?: number; planningDate?: string; search?: string; readyToDispatch?: boolean; limit: number; offset: number }) {
-  const values: unknown[] = [options.status ?? null, options.originBranchId ?? null, options.planningDate ?? null, options.search ? `%${options.search}%` : null, options.readyToDispatch ?? false, options.limit, options.offset];
-  const baseWhere = "o.organization_id=1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1 AND ($1::text IS NULL OR o.status=$1) AND ($2::integer IS NULL OR o.origin_branch_id=$2) AND ($3::date IS NULL OR o.planning_date=$3::date) AND ($4::text IS NULL OR o.id::text ILIKE $4 OR COALESCE(o.order_number::text, '') ILIKE $4 OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id=o.id AND (si.article_id::text ILIKE $4 OR si.product_name_snapshot ILIKE $4)))";
+  const values: unknown[] = [options.status ?? null, options.originBranchId ?? null, options.planningDate ?? null, orderSearchValue(options.search), options.readyToDispatch ?? false, options.limit, options.offset];
+  const baseWhere = `o.organization_id=1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1 AND ($1::text IS NULL OR o.status=$1) AND ($2::integer IS NULL OR o.origin_branch_id=$2) AND ($3::date IS NULL OR o.planning_date=$3::date) AND ($4::text IS NULL OR ${orderSearchSql("$4", options.search)})`;
   const readyWhere = "(NOT $5::boolean OR (o.status='IN_PREPARATION' AND NOT EXISTS (SELECT 1 FROM order_items ri WHERE ri.order_id=o.id AND COALESCE(ri.prepared_quantity, 0) < COALESCE(ri.approved_quantity, 0))))";
   const where = `${baseWhere} AND ${readyWhere}`;
   const result = await query<OrderRow>(`${orderSelect} WHERE ${where} GROUP BY o.id ORDER BY CASE o.status WHEN 'CONFIRMED' THEN 1 WHEN 'IN_PREPARATION' THEN 2 WHEN 'DISPATCHED' THEN 3 WHEN 'COMPLETED' THEN 4 WHEN 'CANCELLED' THEN 5 ELSE 6 END, o.planning_date ASC NULLS LAST, o.created_at ASC LIMIT $6 OFFSET $7`, values);
@@ -151,8 +170,8 @@ export async function listBranchReplenishmentOrders(
   ];
   let searchClause = "";
   if (options.search) {
-    values.push(`%${options.search}%`);
-    searchClause = `AND (o.id::text ILIKE $${values.length} OR COALESCE(o.order_number::text, '') ILIKE $${values.length} OR EXISTS (SELECT 1 FROM order_items si WHERE si.order_id=o.id AND (si.article_id::text ILIKE $${values.length} OR si.product_name_snapshot ILIKE $${values.length})))`;
+    values.push(orderSearchValue(options.search));
+    searchClause = `AND (${orderSearchSql("$" + values.length, options.search)})`;
   }
   const where = `o.organization_id=$1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.origin_branch_id=$2 AND o.destination_branch_id=$3 AND ($4::text IS NULL OR o.status=$4) AND ($5::date IS NULL OR o.planning_date=$5::date) AND (NOT $6::boolean OR (o.status <> 'CANCELLED' AND o.status <> 'COMPLETED')) ${searchClause}`;
   const totalValues = [...values];

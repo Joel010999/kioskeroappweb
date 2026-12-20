@@ -16,6 +16,49 @@ export function cleanText(input: string): string {
     .trim();
 }
 
+const QUANTITY_WORDS: Record<string, number> = {
+  un: 1,
+  uno: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  dieciseis: 16,
+  diecisiete: 17,
+  dieciocho: 18,
+  diecinueve: 19,
+  veinte: 20,
+};
+
+const QUANTITY_WORD_PATTERN = Object.keys(QUANTITY_WORDS).join("|");
+
+function parseMentionedQuantity(raw: string | undefined): { quantity: number; token: string } | null {
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return { quantity: Number(raw), token: raw };
+  const quantity = QUANTITY_WORDS[raw];
+  return quantity !== undefined ? { quantity, token: raw } : null;
+}
+
+export function isNegativeSalesAssertion(text: string): boolean {
+  const clean = cleanText(text);
+  return (
+    /\bno\s+(?:vendi|vendimos|vendio|se vendio|se vendieron)\s+(?:nada|casi nada)\b/.test(clean) ||
+    /\bno\s+hubo\s+(?:ventas?|movimientos?)(?:\s+de\s+nada)?\b/.test(clean) ||
+    /\bsin\s+ventas\b/.test(clean)
+  );
+}
+
 /**
  * Formats a Date object to YYYY-MM-DD.
  */
@@ -50,12 +93,27 @@ export function buildPeriod(fromStr: string, toStr: string): Period {
 }
 
 /**
+ * Current calendar date in America/Argentina/Buenos_Aires as a UTC-noon Date,
+ * so the UTC getters used in period resolution reflect the user's local day.
+ */
+export function argentinaReferenceDate(now: Date = new Date()): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Argentina/Buenos_Aires",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(now);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return new Date(Date.UTC(part("year"), part("month") - 1, part("day"), 12, 0, 0));
+}
+
+/**
  * Resolves date periods based on natural language expressions.
- * Defaults reference date to current system date (2026-10-18).
+ * Defaults reference date to the current date in Argentina.
  */
 export function resolvePeriodFromText(
   text: string,
-  referenceDate: Date = new Date("2026-10-18T12:00:00.000Z")
+  referenceDate: Date = argentinaReferenceDate()
 ): { period?: Period; periodType?: ParsedSlots["periodType"]; label?: string } {
   const clean = cleanText(text);
 
@@ -1113,6 +1171,71 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
     };
   }
 
+  // 8b. EXPLICACIÓN DE SUGERENCIA (por qué el sistema sugiere pedir algo)
+  const explainClean = clean
+    .replace(/\bqye\b/g, "que")
+    .replace(/\bq\b/g, "que");
+  const asksWhy = /\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/.test(explainClean);
+  const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(explainClean);
+  if (asksWhy && mentionsSuggestionOrOrder) {
+    const quantityMatch = explainClean.match(
+      new RegExp(`\\b(?:sugiere|sugieren|me pide|recomienda)(?:\\s+(?:que\\s+)?(?:pidamos|pida|pedir))?\\s+(?:unas?|unos\\s+)?(\\d+|${QUANTITY_WORD_PATTERN})\\b`)
+    );
+    const mentioned = parseMentionedQuantity(quantityMatch?.[1]);
+    if (mentioned) {
+      slots.mentionedQuantity = mentioned.quantity;
+    }
+    // Extracción dedicada: quitar las frases de pregunta/sugerencia, la sucursal y quedarse con el producto
+    let productText = explainClean
+      .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/g, " ")
+      .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
+      .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq|que|dije|decia|estoy|viendo|veo|lo|y)\b/g, " ")
+      .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
+      .replace(/\b(bultos?|unidades?|paquetes?)\b/g, " ")
+      .replace(/\b\d+\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (mentioned && !/^\d+$/.test(mentioned.token)) {
+      productText = productText
+        .replace(new RegExp(`\\b${mentioned.token}\\b`, "g"), " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+    const extraction = extractProductSearch(text);
+    slots.articleId = extraction.articleId ?? slots.articleId;
+    slots.productSearch = extraction.articleId ? undefined : productText || undefined;
+    if (!slots.productSearch) {
+      return {
+        type: "EXPLAIN_SUGGESTION",
+        rawText: text,
+        slots: {
+          ...slots,
+          needsClarification: true,
+          clarificationType: "PRODUCT",
+          clarificationMessage:
+            "¿De qué producto querés que te explique la sugerencia? Decime el nombre (ej. *por qué sugiere baggio naranja*) o el código del artículo.",
+        },
+        confidence: 0.9,
+      };
+    }
+    if (branchInfo.target === "ALL" || branchInfo.target === "DEPOSITO") {
+      return {
+        type: "EXPLAIN_SUGGESTION",
+        rawText: text,
+        slots: {
+          ...slots,
+          needsClarification: true,
+          clarificationType: "BRANCH",
+          clarificationMessage:
+            "¿Para qué sucursal querés la explicación: *Centro* o *Jardín*? (La sugerencia de reposición se calcula por sucursal.)",
+          pendingIntentType: "EXPLAIN_SUGGESTION",
+        },
+        confidence: 0.9,
+      };
+    }
+    return { type: "EXPLAIN_SUGGESTION", rawText: text, slots, confidence: 0.9 };
+  }
+
   // 9. REPOSICIÓN SEMANAL (en texto plano)
   const isReplenishmentText =
     /\b(reposicion semanal|que productos hay que reponer|que hay que reponer|que tengo que reponer|necesitan reposicion|sugerencias de reposicion|sugerencia|a reponer|reponer|reposicion|que tengo que pedir|que tengo que pedirle|que falta reponer|lo que falta reponer|que pedir|que pedirle|falta pedir|falta pedirle|faltan pedir|faltan pedirle|lo de)\b/.test(clean) ||
@@ -1248,7 +1371,8 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
 
   // 15. RESUMEN / MÉTRICAS GENERALES
   if (
-    /\b(resumen|balance|metricas|movimientos del mes|como venimos|que paso durante|ventas|evolucion)\b/.test(clean)
+    /\b(resumen|balance|metricas|movimientos del mes|como venimos|que paso durante|ventas|evolucion)\b/.test(clean) ||
+    isNegativeSalesAssertion(clean)
   ) {
     return { type: "METRICS_SUMMARY", rawText: text, slots, confidence: 0.9 };
   }

@@ -52,9 +52,16 @@ export async function listSupplyRules(
       FROM stock_levels_raw
       WHERE organization_id=$1 AND source_id=$4 AND branch_id=1
       GROUP BY article_id
+    ), ordered AS (
+      SELECT oi.article_id, COUNT(DISTINCT o.id) AS orders_count, COALESCE(SUM(oi.requested_quantity), 0) AS units_requested
+      FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE o.organization_id = $1 AND o.status NOT IN ('DRAFT', 'CANCELLED')
+      GROUP BY oi.article_id
     ), classified AS (
       SELECT p.article_id, p.payload->>'Descripcion' AS description, p.payload->>'Marca' AS brand, r.supply_mode,
         COALESCE(h.historical_documents, 0) AS historical_documents, d.depot_stock,
+        COALESCE(od.orders_count, 0) AS orders_count,
+        COALESCE(od.units_requested, 0) AS units_requested,
         r.updated_at > r.created_at AS reviewed,
         CASE
           WHEN COALESCE(h.historical_documents, 0) < 3 THEN 'NO_EVIDENCE'
@@ -65,6 +72,7 @@ export async function listSupplyRules(
       JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
       LEFT JOIN historical_entries h ON h.article_id=p.article_id
       LEFT JOIN depot_stock d ON d.article_id=p.article_id
+      LEFT JOIN ordered od ON od.article_id=p.article_id
       WHERE p.organization_id=$1 AND p.source_id=$2 AND p.branch_id=$3 AND p.is_present
     )
     SELECT article_id, description, brand, supply_mode, historical_documents, depot_stock, reviewed, COUNT(*) OVER() AS total_rows
@@ -73,7 +81,13 @@ export async function listSupplyRules(
       AND ($6::text IS NULL OR supply_mode=$6)
       AND ($7::text IS NULL OR evidence=$7)
       AND ($7::text IS NULL OR $7::text = 'NO_EVIDENCE' OR NOT reviewed)
-    ORDER BY CASE WHEN $7::text IS NULL THEN NULL ELSE historical_documents END DESC NULLS LAST, description NULLS LAST, article_id
+    ORDER BY
+      (orders_count > 0) DESC,
+      orders_count DESC,
+      units_requested DESC,
+      CASE WHEN $7::text IS NULL THEN NULL ELSE historical_documents END DESC NULLS LAST,
+      description NULLS LAST,
+      article_id
     LIMIT $8 OFFSET $9`,
     values,
   );
