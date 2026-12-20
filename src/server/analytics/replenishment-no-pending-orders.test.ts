@@ -19,9 +19,9 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
   // ──────────────────────────────────────────────────────────────────────────
   describe("1. Independencia total de pedidos internos pendientes", () => {
     it("devuelve exactamente la misma cantidad sugerida con 0, 5 o 50 unidades pendientes", () => {
-      // Demanda = 7 u/sem (10d demand = 10)
+      // Demanda = 7 u/sem (20d demand = 20)
       // Stock base = 20
-      // stockTarget = max(10, 20) = 20
+      // stockTarget = max(20, 20) = 20
       // currentStock = 6 -> available = 6
       // suggested = max(0, 20 - 6) = 14
       const withoutPending = weeklyDecision({
@@ -91,20 +91,20 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
   // ──────────────────────────────────────────────────────────────────────────
   describe("2. Uso exclusivo del stock actual de la sucursal", () => {
     it("calcula: stockTarget = max(demandTarget, baseStock), available = max(0, currentStock), suggested = max(0, stockTarget - available)", () => {
-      // Target = 15
-      // Stock = 5 -> available = 5 -> suggested = 10
+      // Target = 20
+      // Stock = 5 -> available = 5 -> suggested = 15
       const stock5 = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
-        medianDemand: 7, // demandTarget = 10
+        medianDemand: 7, // demandTarget = 20
         maxDemand: 8,
         isDiscrete: true,
         baseStock: 15,
       });
-      expect(stock5.targetStock).toBe(15);
-      expect(stock5.suggestedQuantity).toBe(10);
+      expect(stock5.targetStock).toBe(20);
+      expect(stock5.suggestedQuantity).toBe(15);
 
-      // Stock = 0 -> available = 0 -> suggested = 15
+      // Stock = 0 -> available = 0 -> suggested = 20
       const stock0 = weeklyDecision({
         currentStock: 0,
         activeWeeks: 4,
@@ -113,9 +113,9 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
         isDiscrete: true,
         baseStock: 15,
       });
-      expect(stock0.suggestedQuantity).toBe(15);
+      expect(stock0.suggestedQuantity).toBe(20);
 
-      // Stock = 20 (mayor al target 15) -> available = 20 -> suggested = 0 (min 0)
+      // Stock = 20 (igual al target 20) -> available = 20 -> suggested = 0 (min 0)
       const stock20 = weeklyDecision({
         currentStock: 20,
         activeWeeks: 4,
@@ -148,7 +148,7 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
   // ──────────────────────────────────────────────────────────────────────────
   describe("3. Funcionamiento de stock base", () => {
     it("toma el stock base cuando este supera la demanda estimada", () => {
-      // demanda = 7 (demandTarget = 10), baseStock = 25 -> stockTarget = 25
+      // demanda = 7 (demandTarget = 20), baseStock = 25 -> stockTarget = 25
       const baseWins = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
@@ -194,9 +194,9 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
   // ──────────────────────────────────────────────────────────────────────────
   describe("4. Demanda estimada", () => {
     it("calcula sugerencias basadas en demanda estimada cuando supera al stock base o no hay stock base", () => {
-      // demanda = 21 u/sem -> 10d demand = (21 * 10) / 7 = 30
-      // baseStock = 10 -> stockTarget = max(30, 10) = 30
-      // currentStock = 5 -> suggested = 30 - 5 = 25
+      // demanda = 21 u/sem -> 20d demand = (21 * 20) / 7 = 60
+      // baseStock = 10 -> stockTarget = max(60, 10) = 60
+      // currentStock = 5 -> suggested = 60 - 5 = 55
       const demandWins = weeklyDecision({
         currentStock: 5,
         activeWeeks: 6,
@@ -205,8 +205,8 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
         isDiscrete: true,
         baseStock: 10,
       });
-      expect(demandWins.targetStock).toBe(30);
-      expect(demandWins.suggestedQuantity).toBe(25);
+      expect(demandWins.targetStock).toBe(60);
+      expect(demandWins.suggestedQuantity).toBe(55);
       expect(demandWins.status).toBe("SUGGESTION_AVAILABLE");
     });
 
@@ -266,7 +266,7 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
 
       vi.mocked(withTransaction).mockImplementation(async (fn: any) => fn(mockClient));
 
-      // Simulamos la respuesta de getWeeklyReplenishment con la nueva lógica (stockTarget=15, currentStock=5 -> suggested=10)
+      // Simulamos la respuesta de getWeeklyReplenishment con la nueva lógica (stockTarget=20, currentStock=5 -> suggested=15)
       vi.mocked(query).mockImplementation(async (sql: string) => {
         if (sql.includes("total_rows")) {
           return {
@@ -291,8 +291,8 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
                 pending_order_quantity: "8", // Existen 8 en pedido, pero la sugerencia NO los descuenta
                 depot_committed_quantity: "0",
                 history_cutoff_date: null,
-                target_stock: "15",
-                suggested_quantity: "10",
+                target_stock: "20",
+                suggested_quantity: "15",
                 status: "SUGGESTION_AVAILABLE",
                 supply_mode: "DEPOT",
                 total_rows: "1",
@@ -323,10 +323,10 @@ describe("Verificación Integral: Eliminación de Pedidos Internos Pendientes en
           99,
           1001,
           "Alfajor Guaymallen",
-          10, // suggested_quantity
+          15, // suggested_quantity
           10, // requested_quantity
           5,  // stock_current
-          15, // target_stock
+          20, // target_stock
         ]),
       );
     });

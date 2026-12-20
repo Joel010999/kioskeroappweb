@@ -1398,7 +1398,7 @@ export function ReplenishmentReviewClient({
                     ? "artículos sin proveedor"
                     : `Proveedor ${supplier}`
                 }.`
-              : "El cálculo combina demanda de 10 días y Stock base por sucursal, descontando stock actual."}
+              : `El cálculo combina demanda de ${data?.coverage_days ?? 20} días y Stock base por sucursal, descontando stock actual.`}
             {supplier && globalSelections.length > activeOrderSelections.length && (
               <span style={{ display: "block", marginTop: "0.25rem", color: "#64748b" }}>
                 (Tenés {globalSelections.length - activeOrderSelections.length} productos de otros proveedores en tu borrador que no se incluirán en este pedido)
@@ -1530,7 +1530,7 @@ export function ReplenishmentReviewClient({
                   <th>Clasificación</th>
                   <th>Stock {branchName === "Centro" ? "Central" : branchName}</th>
                   <th>Demanda semanal</th>
-                  <th>Objetivo (10d)</th>
+                  <th>Objetivo ({data?.coverage_days ?? 20}d)</th>
                   <th>Sugerida</th>
                   <th>Solicitada</th>
                   <th>Stock depósito</th>
@@ -1650,7 +1650,7 @@ export function ReplenishmentReviewClient({
                           ? "-"
                           : units.format(item.weekly_demand)}
                       </td>
-                      <td data-label="Objetivo (10d)">
+                      <td data-label={`Objetivo (${data?.coverage_days ?? 20}d)`}>
                         {item.target_stock === null
                           ? "-"
                           : units.format(item.target_stock)}

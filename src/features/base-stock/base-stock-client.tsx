@@ -396,7 +396,7 @@ export function BaseStockClient({
         <aside className="review-method base-stock-method">
           <strong>¿Cómo se calcula la sugerencia?</strong>
           <ol>
-            <li>El sistema mira cuánto se vende de cada producto en 10 días.</li>
+            <li>El sistema mira cuánto se va a vender de cada producto en los próximos 20 días.</li>
             <li>Lo compara con el mínimo que vos configurás acá y usa el número más alto de los dos.</li>
             <li>Si lo que tenés no alcanza para cubrirlo, te sugiere pedir la diferencia.</li>
           </ol>

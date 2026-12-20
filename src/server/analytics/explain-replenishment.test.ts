@@ -23,7 +23,7 @@ describe("explainReplenishmentItem", () => {
     expect(text).toContain("8 por semana");
     expect(text).toContain("9,5 por semana"); // referencia del año pasado
     expect(text).toContain("30% más que el año pasado");
-    expect(text).toContain("10 días");
+    expect(text).toContain("20 días");
     expect(text).toContain("Tenés 7");
     expect(text).toContain("sugiero pedir 5");
     expect(text).not.toContain("depósito no hay");
@@ -116,6 +116,6 @@ describe("explainReplenishmentItem", () => {
     expect(facts.stockCurrent).toBe(7);
     expect(facts.stockDepot).toBe(40);
     expect(facts.targetStock).toBe(12);
-    expect(facts.coverageDays).toBe(10);
+    expect(facts.coverageDays).toBe(20);
   });
 });

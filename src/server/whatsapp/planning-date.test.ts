@@ -119,7 +119,7 @@ describe("Fecha dinámica de planificación semanal (getNextPlanningSaturday + B
           planning_date: tc.expectedSaturday,
           location: { branch_id: 2, label: "Centro" },
           window_weeks: 6,
-          coverage_days: 10,
+          coverage_days: 20,
           total: 0,
           rubros: [],
           suppliers: [],

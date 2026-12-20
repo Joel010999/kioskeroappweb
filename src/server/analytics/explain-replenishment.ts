@@ -1,4 +1,5 @@
 import type { WeeklyReplenishmentItem } from "./weekly-replenishment";
+import { REPLENISHMENT_COVERAGE_DAYS, type PlanningWindowInfo } from "./weekly-replenishment-rules";
 
 /**
  * Motor de explicación de sugerencias de reposición.
@@ -25,10 +26,11 @@ export type SuggestionExplanation = {
     packageUnits: number | null;
     activeWeeks: number;
     coverageDays: number;
+    planning?: PlanningWindowInfo;
   };
 };
 
-const COVERAGE_DAYS = 10;
+const COVERAGE_DAYS = REPLENISHMENT_COVERAGE_DAYS;
 
 function fmt(n: number): string {
   // números redondos sin decimales; con decimales, uno solo y coma argentina
@@ -52,6 +54,24 @@ function trendIsRelevant(trend: number | null): trend is number {
   return trend !== null && (trend <= 0.85 || trend >= 1.15);
 }
 
+function formatPlanningDay(isoDate: string): string {
+  return `${isoDate.slice(8, 10)}/${isoDate.slice(5, 7)}`;
+}
+
+function planningNote(planning?: PlanningWindowInfo): string {
+  if (!planning) return "";
+  const day = formatPlanningDay(planning.planningDate);
+  const lines = [
+    `📅 Cálculo para el pedido del sábado ${day}, que cubre del ${day} al ${formatPlanningDay(planning.windowEnd)} (${planning.coverageDays} días).`,
+  ];
+  if (!planning.isPlanningDay) {
+    lines.push(
+      `⚠️ Hoy no es sábado: comparo tu stock de hoy contra esos ${planning.coverageDays} días y no descuento lo que se venda hasta el sábado, así que la sugerencia puede quedar corta.`,
+    );
+  }
+  return `\n\n${lines.join("\n")}`;
+}
+
 export function explainReplenishmentItem(
   item: Pick<
     WeeklyReplenishmentItem,
@@ -70,6 +90,7 @@ export function explainReplenishmentItem(
     | "weekly_average"
     | "description"
   >,
+  planning?: PlanningWindowInfo,
 ): SuggestionExplanation {
   const weeklyDemand = roundDemand(item.weekly_demand ?? 0);
   const windowMedian = item.weekly_demand_window != null ? roundDemand(item.weekly_demand_window) : null;
@@ -89,6 +110,7 @@ export function explainReplenishmentItem(
     packageUnits: item.package_units ?? null,
     activeWeeks: item.active_weeks,
     coverageDays: COVERAGE_DAYS,
+    planning,
   };
 
   const parts: string[] = [];
@@ -99,7 +121,7 @@ export function explainReplenishmentItem(
         `Eso casi siempre es un problema de carga en Alegón: se vendió sin haber ingresado la mercadería. ` +
         `Hasta que no se corrija el saldo, cualquier número que te dé sería mentira.`,
     );
-    return { text: parts.join(" "), facts };
+    return { text: parts.join(" ") + planningNote(planning), facts };
   }
 
   if (item.status === "NO_DEMAND") {
@@ -109,7 +131,7 @@ export function explainReplenishmentItem(
     if ((item.base_stock ?? 0) > 0) {
       parts.push(`Ojo: tiene stock base ${fmt(item.base_stock!)} cargado, pero con demanda cero queda en revisión.`);
     }
-    return { text: parts.join(" "), facts };
+    return { text: parts.join(" ") + planningNote(planning), facts };
   }
 
   if (item.status === "INSUFFICIENT_HISTORY") {
@@ -117,7 +139,7 @@ export function explainReplenishmentItem(
       `Vendió solo en ${item.active_weeks} de las últimas 6 semanas. Con tan poca historia no me animo a calcular demanda: ` +
         `prefiero que lo mires vos. Si es un producto nuevo, en unas semanas ya voy a tener datos suficientes.`,
     );
-    return { text: parts.join(" "), facts };
+    return { text: parts.join(" ") + planningNote(planning), facts };
   }
 
   if (item.status === "IRREGULAR_DEMAND") {
@@ -126,7 +148,7 @@ export function explainReplenishmentItem(
         `Puede haber sido una venta puntual (un evento, un pedido grande) y no quiero inflar el pedido por eso. ` +
         `Miralo y decime si ese pico se va a repetir.`,
     );
-    return { text: parts.join(" "), facts };
+    return { text: parts.join(" ") + planningNote(planning), facts };
   }
 
   // SUGGESTION_AVAILABLE o NO_SUGGESTION: explicación completa del cálculo
@@ -176,5 +198,5 @@ export function explainReplenishmentItem(
     }
   }
 
-  return { text: parts.join(" "), facts };
+  return { text: parts.join(" ") + planningNote(planning), facts };
 }

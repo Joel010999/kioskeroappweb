@@ -33,7 +33,7 @@ export function depotStockState(stock: number | null): DepotStockState {
   return "DEPOT_STOCK_POSITIVE";
 }
 
-export const REPLENISHMENT_COVERAGE_DAYS = 10;
+export const REPLENISHMENT_COVERAGE_DAYS = 20;
 export const DAYS_IN_WEEK = 7;
 export const PLANNING_TIMEZONE = "America/Argentina/Buenos_Aires";
 
@@ -64,6 +64,31 @@ export function getNextPlanningSaturday(
   const daysUntilSaturday = (6 - localCalendarUtc.getUTCDay() + 7) % 7;
   localCalendarUtc.setUTCDate(localCalendarUtc.getUTCDate() + daysUntilSaturday);
   return localCalendarUtc.toISOString().slice(0, 10);
+}
+
+export type PlanningWindowInfo = {
+  planningDate: string;
+  windowEnd: string;
+  coverageDays: number;
+  isPlanningDay: boolean;
+};
+
+export function describePlanningWindow(
+  planningDate: string,
+  referenceDate: Date,
+  coverageDays: number = REPLENISHMENT_COVERAGE_DAYS,
+  timeZone: string = PLANNING_TIMEZONE,
+): PlanningWindowInfo {
+  const end = new Date(`${planningDate}T00:00:00.000Z`);
+  end.setUTCDate(end.getUTCDate() + coverageDays - 1);
+  const windowEnd = end.toISOString().slice(0, 10);
+  const localDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(referenceDate);
+  return { planningDate, windowEnd, coverageDays, isPlanningDay: localDate === planningDate };
 }
 
 export function calculateTargetStock(
