@@ -247,13 +247,13 @@ function buildWeeklyReplenishmentQuery(params: {
         -- ventana de tendencia estacional: las mismas 6 semanas del análisis, exactamente 52 semanas atrás
         (date_trunc('week', $1::date)::date - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks' - interval '364 days')::date AS ly_recent_from_date,
         (date_trunc('week', $1::date)::date - interval '364 days')::date AS ly_recent_to_date,
-        -- ventana estacional futura: las semanas que tocan los 10 días de cobertura, 52 semanas atrás
+        -- ventana estacional futura: las semanas que tocan los días de cobertura, 52 semanas atrás
         (date_trunc('week', $1::date)::date - interval '364 days')::date AS ly_fwd_from_date,
         (date_trunc('week', ($1::date + interval '${REPLENISHMENT_COVERAGE_DAYS - 1} days')::date)::date - interval '364 days' + interval '1 week')::date AS ly_fwd_to_date
     ), forward_days AS (
       SELECT ($1::date + i)::date AS day FROM generate_series(0, ${REPLENISHMENT_COVERAGE_DAYS - 1}) AS i
     ), forward_cov AS (
-      -- semanas tocadas por los 10 días de cobertura y cuántos días caen en cada una,
+      -- semanas tocadas por los días de cobertura y cuántos días caen en cada una,
       -- junto a la semana equivalente del año pasado (exactamente 52 semanas antes)
       SELECT date_trunc('week', day)::date AS week_start,
         COUNT(*) AS days,
@@ -445,7 +445,7 @@ function buildWeeklyReplenishmentQuery(params: {
       LEFT JOIN depot_committed dc ON dc.article_id = p.article_id
     ), target_calc AS (
       SELECT *,
-        (weekly_demand * ${REPLENISHMENT_COVERAGE_DAYS}::numeric / ${DAYS_IN_WEEK}::numeric) AS demand_10d,
+        (weekly_demand * ${REPLENISHMENT_COVERAGE_DAYS}::numeric / ${DAYS_IN_WEEK}::numeric) AS demand_coverage,
         (
           active_weeks >= 3
           AND weekly_max - (CASE WHEN is_discrete THEN CEIL(weekly_demand_window) ELSE weekly_demand_window END) >= 20
@@ -457,18 +457,18 @@ function buildWeeklyReplenishmentQuery(params: {
       FROM items_base
     ), target_resolved AS (
       SELECT *,
-        CASE WHEN is_discrete THEN CEIL(demand_10d) ELSE demand_10d END AS demand_target_calc,
+        CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END AS demand_target_calc,
         CASE
           WHEN base_stock IS NOT NULL THEN
             GREATEST(
               CASE WHEN active_weeks >= 3 AND NOT irregular_demand
-                THEN (CASE WHEN is_discrete THEN CEIL(demand_10d) ELSE demand_10d END)
+                THEN (CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END)
                 ELSE 0
               END,
               base_stock
             )
           WHEN active_weeks = 0 THEN 0
-          ELSE (CASE WHEN is_discrete THEN CEIL(demand_10d) ELSE demand_10d END)
+          ELSE (CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END)
         END AS effective_target
       FROM target_calc
     ), items AS (

@@ -4,7 +4,7 @@ import { buildFreshnessWarning } from "@/server/whatsapp/freshness";
 import { getAttention, getDataHealth, getOverview, getStock, getTopProducts } from "@/server/analytics/dashboard";
 import { getOrder, listOrders, listWarehouseOrders } from "@/server/orders/repository";
 import { DEPOT_BRANCH_ID, getWeeklyReplenishment } from "@/server/analytics/weekly-replenishment";
-import { getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
+import { describePlanningWindow, getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
 import { getSourceForBranch } from "@/server/auth/sources";
 import {
   generateInventoryExcelBuffer,
@@ -1593,7 +1593,7 @@ export async function queryExplainSuggestion(
   }
 
   const match = matchResult.item;
-  const { text } = explainReplenishmentItem(match);
+  const { text } = explainReplenishmentItem(match, describePlanningWindow(planningDate, getServerTime()));
   const suggestionPart =
     match.suggested_quantity != null && match.suggested_quantity > 0
       ? `la sugerencia es pedir ${formatQuantityWithPackage(match.suggested_quantity, match.package_units)}`

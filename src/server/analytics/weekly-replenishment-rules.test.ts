@@ -14,23 +14,25 @@ describe("weekly replenishment rules", () => {
     expect(completeWeekRange("2026-09-05", 6)).toEqual({ from: "2026-07-20", toExclusive: "2026-08-31" });
   });
 
-  it("calculates 10-day target stock based on weekly median demand", () => {
-    expect(REPLENISHMENT_COVERAGE_DAYS).toBe(10);
-    // 7 units per week = 1 unit per day -> 10 units for 10 days
+  it("calculates 20-day target stock based on weekly median demand", () => {
+    expect(REPLENISHMENT_COVERAGE_DAYS).toBe(20);
+    // 7 units per week = 1 unit per day -> 20 units for 20 days
+    expect(calculateTargetStock(7)).toBe(20);
+    // 14 units per week = 2 units per day -> 40 units for 20 days
+    expect(calculateTargetStock(14)).toBe(40);
+    // 3.5 units per week = 0.5 units per day -> 10.0 units for 20 days
+    expect(calculateTargetStock(3.5)).toBe(10);
+    // El override de cobertura sigue disponible para comparar escenarios
     expect(calculateTargetStock(7, 10)).toBe(10);
-    // 14 units per week = 2 units per day -> 20 units for 10 days
-    expect(calculateTargetStock(14, 10)).toBe(20);
-    // 3.5 units per week = 0.5 units per day -> 5.0 units for 10 days
-    expect(calculateTargetStock(3.5, 10)).toBe(5);
   });
 
-  it("applies 10-day coverage to decision while preserving decimals", () => {
+  it("applies 20-day coverage to decision while preserving decimals", () => {
     expect(median([1, 2, 3, 4, 5, 6])).toBe(3.5);
-    // With 10-day coverage: targetStock = (3.5 * 10) / 7 = 5.0. Current stock = 1.25 -> suggested = 3.75
-    const decision10d = weeklyDecision({ currentStock: 1.25, activeWeeks: 6, medianDemand: 3.5, maxDemand: 4 });
-    expect(decision10d).toMatchObject({
-      targetStock: 5.0,
-      suggestedQuantity: 3.75,
+    // With 20-day coverage: targetStock = (3.5 * 20) / 7 = 10.0. Current stock = 1.25 -> suggested = 8.75
+    const decision20d = weeklyDecision({ currentStock: 1.25, activeWeeks: 6, medianDemand: 3.5, maxDemand: 4 });
+    expect(decision20d).toMatchObject({
+      targetStock: 10.0,
+      suggestedQuantity: 8.75,
       status: "SUGGESTION_AVAILABLE",
     });
 
@@ -43,7 +45,7 @@ describe("weekly replenishment rules", () => {
   });
 
   it("respects discrete presentation rounding (ceil) and non-negative constraints", () => {
-    // 1 unit per week -> 10/7 = ~1.428 units for 10 days. If discrete, CEIL(1.428) = 2.
+    // 1 unit per week -> 20/7 = ~2.857 units for 20 days. If discrete, CEIL(2.857) = 3.
     const discreteDecision = weeklyDecision({
       currentStock: 0,
       activeWeeks: 6,
@@ -51,7 +53,7 @@ describe("weekly replenishment rules", () => {
       maxDemand: 2,
       isDiscrete: true,
     });
-    expect(discreteDecision.suggestedQuantity).toBe(2);
+    expect(discreteDecision.suggestedQuantity).toBe(3);
 
     // When current stock exceeds target stock, suggested quantity must never be negative
     const excessStockDecision = weeklyDecision({
@@ -84,10 +86,10 @@ describe("weekly replenishment rules", () => {
   });
 
   it("does not replace a manually chosen requested quantity", () => {
-    // targetStock = 10 * 10 / 7 = ~14.28.
+    // targetStock = 7 * 20 / 7 = 20.
     const suggested = weeklyDecision({ currentStock: 0, activeWeeks: 6, medianDemand: 7, maxDemand: 7 }).suggestedQuantity;
     const requested = 4;
-    expect(suggested).toBe(10);
+    expect(suggested).toBe(20);
     expect(requested).toBe(4);
   });
 
@@ -105,7 +107,7 @@ describe("weekly replenishment rules", () => {
   });
 
   it("integrates stock base using max(demandTarget, baseStock) without double counting", () => {
-    // Low velocity product: 2 units/week -> 10d demand = 2.86, baseStock = 12 -> target = 12
+    // Low velocity product: 2 units/week -> 20d demand = 5.71, baseStock = 12 -> target = 12
     const slowSeller = weeklyDecision({
       currentStock: 3,
       activeWeeks: 6,
@@ -120,7 +122,7 @@ describe("weekly replenishment rules", () => {
       suggestedQuantity: 9,
     });
 
-    // High velocity product: 21 units/week -> 10d demand = 30, baseStock = 12 -> demand wins (30)
+    // High velocity product: 21 units/week -> 20d demand = 60, baseStock = 12 -> demand wins (60)
     const fastSeller = weeklyDecision({
       currentStock: 5,
       activeWeeks: 6,
@@ -131,8 +133,8 @@ describe("weekly replenishment rules", () => {
     });
     expect(fastSeller).toEqual({
       status: "SUGGESTION_AVAILABLE",
-      targetStock: 30,
-      suggestedQuantity: 25,
+      targetStock: 60,
+      suggestedQuantity: 55,
     });
 
     // Los pedidos internos pendientes NO modifican ni reducen la cantidad sugerida
@@ -213,11 +215,11 @@ describe("weekly replenishment rules", () => {
 
   describe("Nueva lógica de reposición: Exclusión total de pedidos pendientes", () => {
     it("garantiza que pedidos internos pendientes (solicitados, preparados, en tránsito) no alteren la sugerencia", () => {
-      // Demanda = 7 u/sem -> 10d demand = 10
+      // Demanda = 7 u/sem -> 20d demand = 20
       // Base stock = 15
-      // stockTarget = max(10, 15) = 15
+      // stockTarget = max(20, 15) = 20
       // currentBranchStock = 5 -> available = max(0, 5) = 5
-      // suggested = max(0, 15 - 5) = 10
+      // suggested = max(0, 20 - 5) = 15
       const baseline = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
@@ -227,8 +229,8 @@ describe("weekly replenishment rules", () => {
         baseStock: 15,
         pendingOrderQuantity: 0,
       });
-      expect(baseline.suggestedQuantity).toBe(10);
-      expect(baseline.targetStock).toBe(15);
+      expect(baseline.suggestedQuantity).toBe(15);
+      expect(baseline.targetStock).toBe(20);
       expect(baseline.status).toBe("SUGGESTION_AVAILABLE");
 
       // Con 3 unidades pendientes en pedido interno
@@ -241,8 +243,8 @@ describe("weekly replenishment rules", () => {
         baseStock: 15,
         pendingOrderQuantity: 3,
       });
-      expect(with3Pending.suggestedQuantity).toBe(10);
-      expect(with3Pending.targetStock).toBe(15);
+      expect(with3Pending.suggestedQuantity).toBe(15);
+      expect(with3Pending.targetStock).toBe(20);
 
       // Con 20 unidades pendientes en pedido interno (mayor al stock objetivo)
       const with20Pending = weeklyDecision({
@@ -254,14 +256,14 @@ describe("weekly replenishment rules", () => {
         baseStock: 15,
         pendingOrderQuantity: 20,
       });
-      expect(with20Pending.suggestedQuantity).toBe(10);
-      expect(with20Pending.targetStock).toBe(15);
+      expect(with20Pending.suggestedQuantity).toBe(15);
+      expect(with20Pending.targetStock).toBe(20);
     });
 
     it("utiliza exclusivamente el stock actual de la sucursal: suggested = max(0, stockTarget - available)", () => {
       // Sin base stock, guiado por demanda estimada
-      // Demanda = 14 u/sem -> 10d demand = 20
-      // currentStock = 8 -> available = 8 -> suggested = 20 - 8 = 12
+      // Demanda = 14 u/sem -> 20d demand = 40
+      // currentStock = 8 -> available = 8 -> suggested = 40 - 8 = 32
       const res = weeklyDecision({
         currentStock: 8,
         activeWeeks: 5,
@@ -270,27 +272,27 @@ describe("weekly replenishment rules", () => {
         isDiscrete: true,
         pendingOrderQuantity: 5, // debe ignorarse
       });
-      expect(res.targetStock).toBe(20);
-      expect(res.suggestedQuantity).toBe(12);
+      expect(res.targetStock).toBe(40);
+      expect(res.suggestedQuantity).toBe(32);
       expect(res.status).toBe("SUGGESTION_AVAILABLE");
 
       // Si stock actual >= stockTarget, sugerencia es 0
       const satisfiedStock = weeklyDecision({
-        currentStock: 25,
+        currentStock: 45,
         activeWeeks: 5,
         medianDemand: 14,
         maxDemand: 15,
         isDiscrete: true,
         pendingOrderQuantity: 10,
       });
-      expect(satisfiedStock.targetStock).toBe(20);
+      expect(satisfiedStock.targetStock).toBe(40);
       expect(satisfiedStock.suggestedQuantity).toBe(0);
       expect(satisfiedStock.status).toBe("NO_SUGGESTION");
     });
 
     it("mantiene el stock base funcionando correctamente y toma el máximo entre demanda y stock base", () => {
       // Caso 1: baseStock gana sobre demanda
-      // demanda = 7 (10d demand = 10), baseStock = 25 -> stockTarget = 25
+      // demanda = 7 (20d demand = 20), baseStock = 25 -> stockTarget = 25
       const baseWins = weeklyDecision({
         currentStock: 10,
         activeWeeks: 4,
@@ -303,7 +305,7 @@ describe("weekly replenishment rules", () => {
       expect(baseWins.suggestedQuantity).toBe(15);
 
       // Caso 2: demanda estimada gana sobre baseStock
-      // demanda = 28 (10d demand = 40), baseStock = 25 -> stockTarget = 40
+      // demanda = 28 (20d demand = 80), baseStock = 25 -> stockTarget = 80
       const demandWins = weeklyDecision({
         currentStock: 10,
         activeWeeks: 4,
@@ -312,8 +314,8 @@ describe("weekly replenishment rules", () => {
         isDiscrete: true,
         baseStock: 25,
       });
-      expect(demandWins.targetStock).toBe(40);
-      expect(demandWins.suggestedQuantity).toBe(30);
+      expect(demandWins.targetStock).toBe(80);
+      expect(demandWins.suggestedQuantity).toBe(70);
     });
 
     it("preserva la clasificación de stock negativo sin emitir sugerencias", () => {

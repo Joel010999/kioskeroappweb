@@ -24,10 +24,10 @@ describe("Alertas por stock negativo en reposición semanal", () => {
 
   // 1. Un producto con stock positivo mantiene el cálculo de reposición existente.
   it("1. Un producto con stock positivo mantiene el cálculo de reposición existente", () => {
-    // 7 units per week = 1 unit per day -> 10 units for 10-day coverage
-    expect(calculateTargetStock(7, 10)).toBe(10);
+    // 7 units per week = 1 unit per day -> 20 units for 20-day coverage
+    expect(calculateTargetStock(7)).toBe(20);
 
-    // Current stock = 4, target stock = 10 -> suggested = 6
+    // Current stock = 4, target stock = 20 -> suggested = 16
     const decision = weeklyDecision({
       currentStock: 4,
       activeWeeks: 6,
@@ -37,12 +37,12 @@ describe("Alertas por stock negativo en reposición semanal", () => {
 
     expect(decision).toEqual({
       status: "SUGGESTION_AVAILABLE",
-      targetStock: 10,
-      suggestedQuantity: 6,
+      targetStock: 20,
+      suggestedQuantity: 16,
     });
 
     // Discrete items round up with Math.ceil
-    // medianDemand = 1 -> targetStock = 10/7 = 1.428 -> ceil = 2. Current = 0 -> suggested = 2
+    // medianDemand = 1 -> targetStock = 20/7 = 2.857 -> ceil = 3. Current = 0 -> suggested = 3
     const discrete = weeklyDecision({
       currentStock: 0,
       activeWeeks: 6,
@@ -50,12 +50,12 @@ describe("Alertas por stock negativo en reposición semanal", () => {
       maxDemand: 2,
       isDiscrete: true,
     });
-    expect(discrete.suggestedQuantity).toBe(2);
+    expect(discrete.suggestedQuantity).toBe(3);
   });
 
   // 2. Un producto con stock cero mantiene el comportamiento actual.
   it("2. Un producto con stock cero mantiene el comportamiento actual", () => {
-    // Current stock = 0, target stock = 10 -> suggested = 10
+    // Current stock = 0, target stock = 20 -> suggested = 20
     const decisionWithDemand = weeklyDecision({
       currentStock: 0,
       activeWeeks: 6,
@@ -65,8 +65,8 @@ describe("Alertas por stock negativo en reposición semanal", () => {
 
     expect(decisionWithDemand).toEqual({
       status: "SUGGESTION_AVAILABLE",
-      targetStock: 10,
-      suggestedQuantity: 10,
+      targetStock: 20,
+      suggestedQuantity: 20,
     });
 
     // Zero demand and stock zero -> NO_DEMAND, target 0, suggested 0
@@ -106,8 +106,8 @@ describe("Alertas por stock negativo en reposición semanal", () => {
 
   // 4. El stock negativo no se convierte silenciosamente en cero ni se suma como una cantidad adicional al pedido.
   it("4. El stock negativo no se convierte silenciosamente en cero ni se suma como cantidad adicional", () => {
-    // If stock were converted to 0: targetStock = 20 -> suggested = 20
-    // If abs(-8) were added to target: suggested = 28
+    // If stock were converted to 0: targetStock = 40 -> suggested = 40
+    // If abs(-8) were added to target: suggested = 48
     // System must do NEITHER: targetStock and suggestedQuantity are strictly null
     const decision = weeklyDecision({
       currentStock: -8,
@@ -118,8 +118,8 @@ describe("Alertas por stock negativo en reposición semanal", () => {
 
     expect(decision.status).toBe("NEGATIVE_STOCK");
     expect(decision.suggestedQuantity).toBeNull();
-    expect(decision.suggestedQuantity).not.toBe(20);
-    expect(decision.suggestedQuantity).not.toBe(28);
+    expect(decision.suggestedQuantity).not.toBe(40);
+    expect(decision.suggestedQuantity).not.toBe(48);
   });
 
   // 5. La clienta puede definir manualmente una cantidad para ese producto, incluyendo cero.
@@ -298,25 +298,25 @@ describe("Alertas por stock negativo en reposición semanal", () => {
     const normalDecision = weeklyDecision({
       currentStock: 10,
       activeWeeks: 6,
-      medianDemand: 14, // target: 20
+      medianDemand: 14, // target: 40
       maxDemand: 16,
     });
     expect(normalDecision).toEqual({
       status: "SUGGESTION_AVAILABLE",
-      targetStock: 20,
-      suggestedQuantity: 10,
+      targetStock: 40,
+      suggestedQuantity: 30,
     });
 
     // Excess stock item
     const excessDecision = weeklyDecision({
-      currentStock: 30,
+      currentStock: 45,
       activeWeeks: 6,
-      medianDemand: 14, // target: 20
+      medianDemand: 14, // target: 40
       maxDemand: 16,
     });
     expect(excessDecision).toEqual({
       status: "NO_SUGGESTION",
-      targetStock: 20,
+      targetStock: 40,
       suggestedQuantity: 0,
     });
 

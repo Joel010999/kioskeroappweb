@@ -46,8 +46,8 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     });
 
     expect(decision.status).toBe("SUGGESTION_AVAILABLE");
-    expect(Math.ceil(decision.targetStock ?? 0)).toBe(65);
-    expect(decision.suggestedQuantity).toBe(62);
+    expect(Math.ceil(decision.targetStock ?? 0)).toBe(129);
+    expect(decision.suggestedQuantity).toBe(126);
   });
 
   it("Caso 2 (Estacional con 1-2 semanas recientes): YoY wins when current window has 2 active weeks -> suggests 26 instead of INSUFFICIENT_HISTORY", () => {
@@ -79,8 +79,8 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     });
 
     expect(decision.status).toBe("SUGGESTION_AVAILABLE");
-    expect(Math.ceil(decision.targetStock ?? 0)).toBe(29);
-    expect(decision.suggestedQuantity).toBe(26);
+    expect(Math.ceil(decision.targetStock ?? 0)).toBe(58);
+    expect(decision.suggestedQuantity).toBe(55);
   });
 
   it("Caso 3 (Irregular actual, regular YoY ganadora): does not contaminate regular YoY with current window spike", () => {
@@ -112,7 +112,7 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     });
 
     expect(decision.status).toBe("SUGGESTION_AVAILABLE");
-    expect(decision.suggestedQuantity).toBe(26);
+    expect(decision.suggestedQuantity).toBe(55);
   });
 
   it("Caso 4 (Pico anómalo en YoY): detects IRREGULAR_DEMAND using yoy_max instead of hiding it with current_max = 0", () => {
@@ -147,7 +147,7 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     expect(decision.suggestedQuantity).toBeNull();
   });
 
-  it("Caso 5 (base_stock + demanda YoY mayor): uses max(demand_10d, base_stock) when YoY wins", () => {
+  it("Caso 5 (base_stock + demanda YoY mayor): uses max(demand_coverage, base_stock) when YoY wins", () => {
     const current: WindowDemandMetrics = {
       activeWeeks: 2,
       weeklyDemand: 0,
@@ -177,7 +177,7 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
     });
 
     expect(decision.status).toBe("SUGGESTION_AVAILABLE");
-    expect(decision.suggestedQuantity).toBe(1);
+    expect(decision.suggestedQuantity).toBe(3);
   });
 
   it("Caso 6 (Empate o actual mayor): prioritizes current window metrics", () => {
@@ -226,7 +226,7 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
       isDiscrete: true,
     });
     expect(withPending.status).toBe("SUGGESTION_AVAILABLE");
-    expect(withPending.suggestedQuantity).toBe(62);
+    expect(withPending.suggestedQuantity).toBe(126);
 
     const negativeStock = weeklyDecision({
       currentStock: -4,
@@ -266,8 +266,8 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
               pending_order_quantity: "0",
               depot_committed_quantity: "0",
               history_cutoff_date: null,
-              target_stock: "65",
-              suggested_quantity: "62",
+              target_stock: "129",
+              suggested_quantity: "126",
               status: "SUGGESTION_AVAILABLE",
               supply_mode: "UNDEFINED",
               total_rows: "1",
@@ -317,8 +317,8 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
       description: "BOMBUCHAS x100u.",
       active_weeks: 5,
       weekly_demand: 45,
-      target_stock: 65,
-      suggested_quantity: 62,
+      target_stock: 129,
+      suggested_quantity: 126,
       status: "SUGGESTION_AVAILABLE",
     });
   });
