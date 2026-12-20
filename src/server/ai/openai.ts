@@ -36,7 +36,7 @@ export async function transcribeAudio(audio: Buffer, mimetype: string): Promise<
     const file = new File([new Uint8Array(audio)], `audio.${ext}`, { type: mimetype });
     const result = await client.audio.transcriptions.create({
       file,
-      model: "whisper-1",
+      model: "gpt-transcribe",
       language: "es",
       prompt: "Consultas de un kiosco mayorista argentino: stock, ventas, pedidos, reposición, sucursales Centro, Jardín y Depósito. Marcas y productos frecuentes: Baggio, jugos Baggio, aceite de oliva La Posta, Arcor, Marlboro. Preguntas como: por qué me sugiere cinco bultos de Baggio en Centro.",
     });
@@ -72,9 +72,8 @@ export async function interpretMessage(text: string, referenceDate: string): Pro
   if (!client) return null;
   try {
     const response = await client.chat.completions.create({
-      model: "gpt-4o-mini",
-      temperature: 0,
-      max_tokens: 250,
+      model: "gpt-6-luna",
+      max_completion_tokens: 500,
       response_format: { type: "json_object" },
       messages: [
         {
