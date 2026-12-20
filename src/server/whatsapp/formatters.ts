@@ -79,6 +79,10 @@ function formatDate(iso: string | null | undefined): string {
   return formatBuenosAiresDate(iso);
 }
 
+function formatPeriodLabel(label: string): string {
+  return label.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
+}
+
 function statusToEmoji(status: string): string {
   switch (status) {
     case "DRAFT":
@@ -546,7 +550,7 @@ export function formatOverviewResponse(overview: {
   const lines: string[] = [
     ...(overview.freshnessWarning ? [overview.freshnessWarning, ""] : []),
     `📊 *Resumen Operativo — Sucursal ${overview.branchName}*`,
-    `_Período:_ ${overview.periodLabel}\n`,
+    `_Período:_ ${formatPeriodLabel(overview.periodLabel)}\n`,
     `• *Unidades netas vendidas:* ${overview.net_units.toLocaleString("es-AR")} u.`,
     `• *Movimientos de stock:* ${overview.movements.toLocaleString("es-AR")}`,
     `• *Variación vs. período anterior:* ${variationStr} (${overview.previous_net_units.toLocaleString("es-AR")} u.)`,

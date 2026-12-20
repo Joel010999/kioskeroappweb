@@ -52,6 +52,27 @@ describe("EXPLAIN_SUGGESTION intent (reglas determinísticas)", () => {
     expect(r.slots.mentionedQuantity).toBe(5);
   });
 
+  it("extrae cantidades escritas en letras y las saca del producto", () => {
+    const r = parseUserMessage("¿Por qué me sugiere cinco Baggios en Centro?");
+    expect(r.type).toBe("EXPLAIN_SUGGESTION");
+    expect(r.slots.mentionedQuantity).toBe(5);
+    expect(r.slots.productSearch).toBe("baggios");
+  });
+
+  it("extrae cantidades en letras aunque mencione bultos", () => {
+    const r = parseUserMessage("por que me sugiere cinco bultos de baggio en centro");
+    expect(r.type).toBe("EXPLAIN_SUGGESTION");
+    expect(r.slots.mentionedQuantity).toBe(5);
+    expect(r.slots.productSearch).toBe("baggio");
+  });
+
+  it("también saca la unidad de empaque cuando la cantidad es numérica", () => {
+    const r = parseUserMessage("por que me sugiere 5 bultos de baggio en centro");
+    expect(r.type).toBe("EXPLAIN_SUGGESTION");
+    expect(r.slots.mentionedQuantity).toBe(5);
+    expect(r.slots.productSearch).toBe("baggio");
+  });
+
   it("no confunde una consulta de reposición normal con explicación", () => {
     const r = parseUserMessage("que tengo que reponer en centro");
     expect(r.type).toBe("REPLENISHMENT");

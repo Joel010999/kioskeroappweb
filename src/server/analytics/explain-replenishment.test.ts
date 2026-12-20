@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainReplenishmentItem } from "./explain-replenishment";
+import { explainReplenishmentItem, formatQuantityWithPackage } from "./explain-replenishment";
 
 const base = {
   description: "BAGGIO 1L NARANJA (8)",
@@ -103,6 +103,10 @@ describe("explainReplenishmentItem", () => {
     expect(text).toContain("88 unidades");
     expect(text).toContain("4,9 bultos de 18");
     expect(facts.packageUnits).toBe(18);
+  });
+
+  it("usa singular cuando la equivalencia es exactamente un bulto", () => {
+    expect(formatQuantityWithPackage(18, 18)).toBe("18 unidades (≈1 bulto de 18)");
   });
 
   it("los facts nunca contienen números distintos del input", () => {

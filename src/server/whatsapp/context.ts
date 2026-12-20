@@ -7,6 +7,7 @@ import {
   extractProductSearch,
   extractSupplierCandidate,
   formatRubroLabel,
+  isNegativeSalesAssertion,
   parseUserMessage,
   resolveCanonicalRubroFromText,
 } from "./router";
@@ -1197,6 +1198,38 @@ export function resolvePendingClarification(
   return { type: "NEW_INTENT" };
 }
 
+function hasExplicitPeriodReference(clean: string, intent: ParsedIntent): boolean {
+  return Boolean(
+    intent.slots.period &&
+      (intent.slots.periodType !== "this_month" ||
+        /\b(este mes|mes actual|en el mes|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/.test(clean))
+  );
+}
+
+function mergeMetricsSlots(
+  initialIntent: ParsedIntent,
+  last: LastFulfilledContext,
+  clean: string,
+  branchInfo: ReturnType<typeof extractBranch>
+): ParsedSlots {
+  const useInitialPeriod = hasExplicitPeriodReference(clean, initialIntent);
+  const useInitialBranch = branchInfo.target === "CENTRO" || branchInfo.target === "JARDIN";
+
+  return {
+    ...last.slots,
+    ...initialIntent.slots,
+    period: useInitialPeriod ? initialIntent.slots.period : last.slots.period ?? initialIntent.slots.period,
+    periodType: useInitialPeriod ? initialIntent.slots.periodType : last.slots.periodType ?? initialIntent.slots.periodType,
+    periodLabel: useInitialPeriod ? initialIntent.slots.periodLabel : last.slots.periodLabel ?? initialIntent.slots.periodLabel,
+    branchTarget: useInitialBranch ? branchInfo.target : last.slots.branchTarget ?? initialIntent.slots.branchTarget,
+    branchId: useInitialBranch ? branchInfo.branchId : last.slots.branchId ?? initialIntent.slots.branchId,
+    needsClarification: false,
+    clarificationType: undefined,
+    clarificationMessage: undefined,
+    pendingIntentType: undefined,
+  };
+}
+
 /**
  * Resolves conversational continuation or correction of the last fulfilled context.
  * For example:
@@ -1215,6 +1248,22 @@ export function resolveContextualCorrection(
   if (!last) return null;
 
   const clean = cleanText(text);
+  const branchInfo = extractBranch(text);
+  const mentionsBranch = branchInfo.target === "CENTRO" || branchInfo.target === "JARDIN";
+  const isLastMetrics =
+    last.intentType === "METRICS_SUMMARY" ||
+    last.intentType === "METRICS_COMPARISON" ||
+    last.intentType === "METRICS_TOP_PRODUCTS";
+  const hasPeriodReference = hasExplicitPeriodReference(clean, initialIntent);
+
+  if (isLastMetrics && initialIntent.type === "METRICS_SUMMARY" && isNegativeSalesAssertion(clean)) {
+    return {
+      type: "METRICS_SUMMARY",
+      rawText: text,
+      slots: mergeMetricsSlots(initialIntent, last, clean, branchInfo),
+      confidence: 0.9,
+    };
+  }
 
   // If user asked for an explicit other command, do not hijack it
   if (
@@ -1228,10 +1277,28 @@ export function resolveContextualCorrection(
     return null;
   }
 
-  const branchInfo = extractBranch(text);
-  const mentionsBranch = branchInfo.target === "CENTRO" || branchInfo.target === "JARDIN";
   const isCorrectionPhrase =
     /\b(mejor|cambialo|cambia|ahora|no el de|no para|en vez de|para|y para)\b/i.test(clean);
+
+  if (isLastMetrics) {
+    const looksLikeFreshStockOrProduct =
+      /\b(stock|cuanto hay|cuanto stock|tenes|queda|quedan|hay stock|busca|buscar|buscame|articulo|art|codigo|excel|pedido)\b/.test(clean);
+    const isShortContinuation = clean.split(/\s+/).filter(Boolean).length <= 5;
+
+    if (
+      (initialIntent.type === "UNKNOWN" || initialIntent.type === "STOCK_PRODUCT") &&
+      isShortContinuation &&
+      !looksLikeFreshStockOrProduct &&
+      (mentionsBranch || hasPeriodReference)
+    ) {
+      return {
+        type: last.intentType,
+        rawText: text,
+        slots: mergeMetricsSlots(initialIntent, last, clean, branchInfo),
+        confidence: 0.9,
+      };
+    }
+  }
 
   const isExcelSwitch =
     /^(?:en\s+excel|hacelo\s+en\s+excel|generame\s+el\s+excel|generar\s+excel|pasame\s+el\s+excel|excel|en\s+planilla|la\s+planilla|planilla|si|sí|dale|ok|bueno)$/i.test(

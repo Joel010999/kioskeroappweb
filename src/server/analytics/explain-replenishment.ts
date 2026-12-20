@@ -43,7 +43,8 @@ function roundDemand(n: number): number {
 export function formatQuantityWithPackage(quantity: number, packageUnits?: number | null): string {
   if (!packageUnits || packageUnits <= 1) return fmt(quantity);
   const packs = Math.round((quantity / packageUnits) * 10) / 10;
-  return `${fmt(quantity)} unidades (≈${fmt(packs)} bultos de ${fmt(packageUnits)})`;
+  const packageLabel = Math.abs(packs - 1) < 0.0001 ? "bulto" : "bultos";
+  return `${fmt(quantity)} unidades (≈${fmt(packs)} ${packageLabel} de ${fmt(packageUnits)})`;
 }
 
 /** ¿La tendencia es lo suficientemente distinta de 1 como para mencionarla? */

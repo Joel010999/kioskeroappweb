@@ -72,4 +72,23 @@ describe("formatOverviewResponse freshness warning", () => {
     expect(text.startsWith(warning)).toBe(true);
     expect(text).toContain("Resumen Operativo");
   });
+
+  it("formatea fechas ISO del período como DD/MM/YYYY", () => {
+    const text = formatOverviewResponse({
+      branchName: "Centro",
+      periodLabel: "2026-12-17 al 2026-12-17",
+      freshnessWarning: null,
+      net_units: 10,
+      movements: 2,
+      variation_vs_previous_percent: null,
+      previous_net_units: 0,
+      stock_total: 100,
+      products_without_stock: 2,
+      active_products: 50,
+      last_updated_at: null,
+    });
+
+    expect(text).toContain("_Período:_ 17/12/2026 al 17/12/2026");
+    expect(text).not.toContain("2026-12-17");
+  });
 });

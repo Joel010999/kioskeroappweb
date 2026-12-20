@@ -16,6 +16,49 @@ export function cleanText(input: string): string {
     .trim();
 }
 
+const QUANTITY_WORDS: Record<string, number> = {
+  un: 1,
+  uno: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  dieciseis: 16,
+  diecisiete: 17,
+  dieciocho: 18,
+  diecinueve: 19,
+  veinte: 20,
+};
+
+const QUANTITY_WORD_PATTERN = Object.keys(QUANTITY_WORDS).join("|");
+
+function parseMentionedQuantity(raw: string | undefined): { quantity: number; token: string } | null {
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) return { quantity: Number(raw), token: raw };
+  const quantity = QUANTITY_WORDS[raw];
+  return quantity !== undefined ? { quantity, token: raw } : null;
+}
+
+export function isNegativeSalesAssertion(text: string): boolean {
+  const clean = cleanText(text);
+  return (
+    /\bno\s+(?:vendi|vendimos|vendio|se vendio|se vendieron)\s+(?:nada|casi nada)\b/.test(clean) ||
+    /\bno\s+hubo\s+(?:ventas?|movimientos?)(?:\s+de\s+nada)?\b/.test(clean) ||
+    /\bsin\s+ventas\b/.test(clean)
+  );
+}
+
 /**
  * Formats a Date object to YYYY-MM-DD.
  */
@@ -1136,10 +1179,11 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
   const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(explainClean);
   if (asksWhy && mentionsSuggestionOrOrder) {
     const quantityMatch = explainClean.match(
-      /\b(?:sugiere|sugieren|me pide|recomienda)(?:\s+(?:que\s+)?(?:pidamos|pida|pedir))?\s+(?:unas?|unos\s+)?(\d+)\b/
+      new RegExp(`\\b(?:sugiere|sugieren|me pide|recomienda)(?:\\s+(?:que\\s+)?(?:pidamos|pida|pedir))?\\s+(?:unas?|unos\\s+)?(\\d+|${QUANTITY_WORD_PATTERN})\\b`)
     );
-    if (quantityMatch?.[1]) {
-      slots.mentionedQuantity = Number(quantityMatch[1]);
+    const mentioned = parseMentionedQuantity(quantityMatch?.[1]);
+    if (mentioned) {
+      slots.mentionedQuantity = mentioned.quantity;
     }
     // Extracción dedicada: quitar las frases de pregunta/sugerencia, la sucursal y quedarse con el producto
     let productText = explainClean
@@ -1147,9 +1191,16 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
       .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
       .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq|que|dije|decia|estoy|viendo|veo|lo|y)\b/g, " ")
       .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
+      .replace(/\b(bultos?|unidades?|paquetes?)\b/g, " ")
       .replace(/\b\d+\b/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+    if (mentioned && !/^\d+$/.test(mentioned.token)) {
+      productText = productText
+        .replace(new RegExp(`\\b${mentioned.token}\\b`, "g"), " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
     const extraction = extractProductSearch(text);
     slots.articleId = extraction.articleId ?? slots.articleId;
     slots.productSearch = extraction.articleId ? undefined : productText || undefined;
@@ -1320,7 +1371,8 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
 
   // 15. RESUMEN / MÉTRICAS GENERALES
   if (
-    /\b(resumen|balance|metricas|movimientos del mes|como venimos|que paso durante|ventas|evolucion)\b/.test(clean)
+    /\b(resumen|balance|metricas|movimientos del mes|como venimos|que paso durante|ventas|evolucion)\b/.test(clean) ||
+    isNegativeSalesAssertion(clean)
   ) {
     return { type: "METRICS_SUMMARY", rawText: text, slots, confidence: 0.9 };
   }
