@@ -234,3 +234,40 @@ Cada fila es un problema real que existía en el sistema. Los números de commit
 - Causas probables: se vendió sin cargar la compra, artículos que no son mercadería (VIRTUAL, ENVÍOS), diferencias entre unidad y bulto y falta de ajustes de inventario. No se confirmó la causa de cada artículo.
 - Los artículos negativos no aparecen en los pedidos de Mónica ni contaminan las sugerencias de reposición, que dejan la sugerencia vacía cuando el stock es negativo.
 - Pendiente de decisión: excluir del dashboard los artículos que no son mercadería y hacer el ajuste de inventario en el sistema de gestión.
+
+---
+
+## 8. Actualizaciones del 20 de diciembre
+
+### 8.1 Bot: reconoce mejor los productos (ya en producción, `0d7877f`, PR #2)
+- Tolera errores de tipeo en "por qué sugiere" (por ejemplo "sufiere").
+- La lista de opciones se puede elegir con cualquier número del 1 al 7 y también con ordinales ("sexto"). Antes solo funcionaban 1 a 4, y responder "5", "6" o "7" se tomaba como el artículo #5, #6 o #7.
+- Se puede responder con la cantidad que sugiere ("23 unidades", "la de 23") o con parte del nombre del producto.
+
+### 8.2 Reposición: la cobertura pasa de 10 a 20 días
+- **Qué cambió:** el stock objetivo ahora cubre 20 días: objetivo = ventas semanales estimadas × 20 ÷ 7. Es una sola constante (`REPLENISHMENT_COVERAGE_DAYS`) que usan la consulta SQL, la ventana estacional del año pasado, la pantalla de Reposición, el motor de explicación y el bot.
+- **Impacto medido** (Reposición para el sábado 26/12, mismos datos de producción antes y después):
+
+| Sucursal | Productos con sugerencia | Unidades sugeridas |
+|---|---|---|
+| Centro, con 10 días | 408 | 54.652 |
+| Centro, con 20 días | 594 | 132.238 |
+| Jardín, con 10 días | 280 | 24.018 |
+| Jardín, con 20 días | 484 | 82.114 |
+
+  Las unidades sugeridas suben más del doble (2,4 veces en Centro y 3,4 en Jardín), porque al duplicarse el objetivo la diferencia contra el stock actual crece más que proporcionalmente.
+- **Ejemplo (Baggio 125cc Multifruta, Centro):** objetivo 309 y stock 222, sugiere 87. Con 10 días sugería 0.
+- **Textos de pantalla:** "Objetivo (20d)" y las explicaciones de stock base ya dicen 20 días. Los tests con cálculos de 10 días se actualizaron a la semántica de 20.
+- **Pendiente:** el simulador de pruebas (`scripts/backtest/`) y la validación de la demanda estacional (M3, sección 2.6) se hicieron con 10 días. Conviene repetirlas con 20 antes de confiar en la precisión.
+
+### 8.3 Bot: aclara para qué sábado calcula
+- Cada explicación termina con una línea tipo "Cálculo para el pedido del sábado 26/12, que cubre del 26/12 al 14/01 (20 días)".
+- Si la consulta no es en sábado (hora de Argentina), agrega un aviso: se compara el stock de hoy contra esos días y no se descuenta lo que se venda hasta el sábado, así que la sugerencia puede quedar corta.
+- Motivo: el bot siempre planifica para el próximo sábado. Ayer (sábado) daba 23 unidades para un producto y hoy (domingo) daba 0, porque la fecha de planificación saltó del 19/12 al 26/12 y la referencia del año pasado cambió. Los dos resultados eran correctos, pero no se explicaba.
+
+### 8.4 Modelos de OpenAI: migración antes de la baja
+- **Problema:** el bot usaba `gpt-4o-mini` (se da de baja el **14/01/2027**) y `whisper-1` (el **26/02/2027**). Pasadas esas fechas, la interpretación de mensajes y la transcripción de audios dejarían de funcionar.
+- **Cambio:** ahora usa `gpt-6-luna` para interpretar mensajes y `gpt-transcribe` para los audios. Ambos son más baratos (`gpt-6-luna`: 0,10 USD de entrada y 0,50 de salida por millón de tokens; `gpt-transcribe`: 0,0045 USD por minuto, contra 0,006 de `whisper-1`).
+- **Ajuste técnico:** los modelos nuevos no aceptan `max_tokens` ni `temperature: 0`, por eso se usa `max_completion_tokens`.
+- **Prueba con clave real:** 13 de 13 mensajes sucios bien interpretados con `gpt-6-luna` (con "sufiere", "xq me pide 5 baggios naranja", "q hay q pedir pa jardin"), y 4 audios de prueba transcriptos con `gpt-transcribe` (uno escribió "Jardán" en vez de "Jardín"). Los audios reales de WhatsApp son OGG, formato que la documentación de OpenAI indica como soportado, pero no se pudo probar con un audio real.
+- **Para que funcione en producción** hace falta la variable `OPENAI_API_KEY` en el servicio `whatsapp-worker` de Railway. Sin ella el bot sigue funcionando solo por reglas.
