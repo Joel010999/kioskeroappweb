@@ -1,5 +1,6 @@
 import type { Period } from "@/server/analytics/types";
 import { CANONICAL_SUPPLIERS, resolveSupplier } from "@/server/catalog/suppliers";
+import { damerauLevenshteinDistance } from "@/server/catalog/fuzzy-search";
 import type { BranchTarget, ParsedIntent, ParsedSlots } from "./types";
 
 /**
@@ -48,6 +49,62 @@ function parseMentionedQuantity(raw: string | undefined): { quantity: number; to
   if (/^\d+$/.test(raw)) return { quantity: Number(raw), token: raw };
   const quantity = QUANTITY_WORDS[raw];
   return quantity !== undefined ? { quantity, token: raw } : null;
+}
+
+const SUGGESTION_WORDS = ["sugiere", "sugieren", "sugerencia"];
+
+function normalizeExplainSuggestionText(input: string): string {
+  return input
+    .split(" ")
+    .map((token) => {
+      if (/^\d/.test(token)) return token;
+      if (token.length >= 6) {
+        let best: string | null = null;
+        let bestDistance = Infinity;
+        for (const word of SUGGESTION_WORDS) {
+          if (token === word) return token;
+          const distance = damerauLevenshteinDistance(token, word);
+          if (distance <= (token.length >= 7 ? 2 : 1) && distance < bestDistance) {
+            best = word;
+            bestDistance = distance;
+          }
+        }
+        if (best) return best;
+      }
+      if (token.length >= 5 && token.length <= 7 && token !== "porque" && damerauLevenshteinDistance(token, "porque") <= 1) {
+        return "porque";
+      }
+      return token;
+    })
+    .join(" ");
+}
+
+export function extractExplainProductQuery(text: string): { productSearch?: string; mentionedQuantity?: number } {
+  const explainClean = normalizeExplainSuggestionText(
+    cleanText(text)
+      .replace(/\bqye\b/g, "que")
+      .replace(/\bq\b/g, "que")
+  );
+  const quantityMatch = explainClean.match(
+    new RegExp(`\\b(?:sugiere|sugieren|me pide|recomienda|el sistema dice|sale esa cantidad)(?:\\s+(?:que\\s+)?(?:pidamos|pida|pedir))?\\s+(?:unas?|unos\\s+)?(\\d+|${QUANTITY_WORD_PATTERN})\\b`)
+  );
+  const mentioned = parseMentionedQuantity(quantityMatch?.[1]);
+  let productText = explainClean
+    .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/g, " ")
+    .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
+    .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq|que|dije|decia|estoy|viendo|veo|lo|y)\b/g, " ")
+    .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
+    .replace(/\b\d+\s*(?:bultos?|unidades?|paquetes?)\b/g, " ")
+    .replace(/\b(bultos?|unidades?|paquetes?)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (mentioned) {
+    productText = productText
+      .replace(new RegExp(`\\b${mentioned.token}\\b`, "g"), " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return { productSearch: productText || undefined, mentionedQuantity: mentioned?.quantity };
 }
 
 export function isNegativeSalesAssertion(text: string): boolean {
@@ -1172,35 +1229,19 @@ export function parseUserMessage(text: string, referenceDate?: Date): ParsedInte
   }
 
   // 8b. EXPLICACIÓN DE SUGERENCIA (por qué el sistema sugiere pedir algo)
-  const explainClean = clean
-    .replace(/\bqye\b/g, "que")
-    .replace(/\bq\b/g, "que");
+  const explainClean = normalizeExplainSuggestionText(
+    clean
+      .replace(/\bqye\b/g, "que")
+      .replace(/\bq\b/g, "que")
+  );
   const asksWhy = /\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/.test(explainClean);
   const mentionsSuggestionOrOrder = /\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido)\b/.test(explainClean);
   if (asksWhy && mentionsSuggestionOrOrder) {
-    const quantityMatch = explainClean.match(
-      new RegExp(`\\b(?:sugiere|sugieren|me pide|recomienda)(?:\\s+(?:que\\s+)?(?:pidamos|pida|pedir))?\\s+(?:unas?|unos\\s+)?(\\d+|${QUANTITY_WORD_PATTERN})\\b`)
-    );
-    const mentioned = parseMentionedQuantity(quantityMatch?.[1]);
-    if (mentioned) {
-      slots.mentionedQuantity = mentioned.quantity;
+    const explainQuery = extractExplainProductQuery(text);
+    if (explainQuery.mentionedQuantity !== undefined) {
+      slots.mentionedQuantity = explainQuery.mentionedQuantity;
     }
-    // Extracción dedicada: quitar las frases de pregunta/sugerencia, la sucursal y quedarse con el producto
-    let productText = explainClean
-      .replace(/\b(por que|porque|de donde sale|con que logica|como calcula|como se calcula|como llega|a que se debe|xq|pq)\b/g, " ")
-      .replace(/\b(sugiere|sugieren|sugerencia|me pide|pide que|pidamos|recomienda|el sistema dice|sale el numero|sale esa cantidad|el pedido|el sistema|que pidamos|que pida|que pedir|tenemos que pedir|hay que pedir)\b/g, " ")
-      .replace(/\b(en|de|del|para|el|la|los|las|un|una|me|nos|eso|este|esta|ese|esa|che|xq|pq|que|dije|decia|estoy|viendo|veo|lo|y)\b/g, " ")
-      .replace(/\b(centro|jardin|deposito|sucursal)\b/g, " ")
-      .replace(/\b(bultos?|unidades?|paquetes?)\b/g, " ")
-      .replace(/\b\d+\b/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (mentioned && !/^\d+$/.test(mentioned.token)) {
-      productText = productText
-        .replace(new RegExp(`\\b${mentioned.token}\\b`, "g"), " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    }
+    const productText = explainQuery.productSearch ?? "";
     const extraction = extractProductSearch(text);
     slots.articleId = extraction.articleId ?? slots.articleId;
     slots.productSearch = extraction.articleId ? undefined : productText || undefined;

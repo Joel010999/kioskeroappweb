@@ -63,12 +63,22 @@ import {
   querySystemHealthStatus,
   queryTopProductsMetrics,
   type CompleteInventoryResult,
+  type ExplainSuggestionCandidate,
   type InventoryReportItem,
   type ProductStockItem,
 } from "./queries";
 import { sendWhatsAppDocument, sendWhatsAppMessage } from "./client";
 import { interpretMessage, transcribeAudio, isOpenAiConfigured } from "@/server/ai/openai";
 import { formatQuantityWithPackage } from "@/server/analytics/explain-replenishment";
+
+export function buildDisambiguationCandidates(candidates: ExplainSuggestionCandidate[]) {
+  return candidates.map((c) => ({
+    id: c.articleId,
+    label: c.description,
+    suggestedQuantity: c.suggestedQuantity ?? null,
+    packageUnits: c.packageUnits ?? null,
+  }));
+}
 
 export type ProcessMessageInput = {
   messageId: string;
@@ -863,11 +873,11 @@ export async function processIncomingMessage(
             intentType: "EXPLAIN_SUGGESTION",
             slots: {
               ...intent.slots,
-              disambiguationCandidates: candidates.map((c) => ({ id: c.articleId, label: c.description })),
+              disambiguationCandidates: buildDisambiguationCandidates(candidates),
             },
             clarificationType: "PRODUCT_DISAMBIGUATION",
           });
-          replyText = `Encontré varios productos posibles para *${intent.slots.productSearch ?? "esa consulta"}* en la reposición de esta semana:\n${list}\n\nRespondé con el número de la opción o escribí la variedad exacta.`;
+          replyText = `Encontré varios productos posibles para *${intent.slots.productSearch ?? "esa consulta"}* en la reposición de esta semana:\n${list}\n\nRespondé con el número de la opción (1 a ${candidates.length}), con la cantidad que sugiere (ej: *23 unidades*) o escribí parte del nombre.`;
         } else if (result.candidates?.length) {
           const list = result.candidates.map((c, i) => `${i + 1}. *${c.description}*`).join("\n");
           replyText = `No encontré exactamente ese producto en la reposición de esta semana, pero quizás quisiste decir:\n${list}\n\nEscribime el nombre tal cual aparece y te explico la sugerencia.`;

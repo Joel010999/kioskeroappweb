@@ -56,7 +56,7 @@ export type ParsedSlots = {
   needsClarification?: boolean;
   clarificationType?: ClarificationType;
   clarificationMessage?: string;
-  disambiguationCandidates?: Array<{ id?: number; code?: string; label: string }>;
+  disambiguationCandidates?: Array<{ id?: number; code?: string; label: string; suggestedQuantity?: number | null; packageUnits?: number | null }>;
   pendingIntentType?: IntentType;
   includeInactive?: boolean;
   wantsAllResults?: boolean;
