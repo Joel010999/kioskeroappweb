@@ -38,7 +38,7 @@ describe("confirmOrderFromExcel - artículos duplicados en el archivo", () => {
     mockClient.query.mockResolvedValueOnce({
       rows: [{
         article_id: 2222, description: "ACEITE", classification_code: "01",
-        supplier_code: "50001", unit_measure: "UN", bulto: "12", stock_current: "90",
+        supplier_code: "50001", unit_measure: "UN", bulto: "12", stock_current: "90", is_active: true,
       }],
     });
     // 3. Insert order

@@ -14,6 +14,7 @@ import {
 } from "@/features/excel/order-export";
 import { isSinRubro } from "@/server/catalog/rubros";
 import { getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
+import { buildCompleteSelection } from "@/features/replenishment/complete-selection";
 import { ExcelImportModal } from "@/features/orders/excel-import-modal";
 import { BrandLogo } from "@/features/navigation/brand-logo";
 
@@ -182,6 +183,8 @@ function makeIdempotencyToken(branchId: string, planningDate: string): string {
 const draftStorageKey = (branchId: string, planningDate: string) =>
   `kioskero_draft_v1_${branchId}_${planningDate}`;
 
+type PreparedSelection = ReturnType<typeof buildCompleteSelection>;
+
 type StoredDraft = {
   requested?: Record<string, number>;
   edited?: Record<string, true>;
@@ -290,6 +293,9 @@ export function ReplenishmentReviewClient({
   });
 
   const [confirming, setConfirming] = useState(false);
+  const [preparedConfirmation, setPreparedConfirmation] =
+    useState<PreparedSelection | null>(null);
+  const [preparingSelection, setPreparingSelection] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<number | null>(null);
   const [confirmedOrderId, setConfirmedOrderId] = useState<number | null>(null);
   const [existingOrder, setExistingOrder] = useState<{
@@ -381,6 +387,13 @@ export function ReplenishmentReviewClient({
       if (search) params.set("search", search);
       if (rubro) params.set("rubro", rubro);
       if (supplier) params.set("supplier", supplier);
+      const existingOrderParams = new URLSearchParams({
+        pv: "1",
+        active: "1",
+        planning_date: planningDate,
+        limit: "1",
+      });
+      if (supplier) existingOrderParams.set("target_supplier", supplier);
 
       try {
         setLoading(true);
@@ -388,10 +401,9 @@ export function ReplenishmentReviewClient({
           fetch(`/api/replenishment/weekly?${params}`, {
             signal: controller.signal,
           }),
-          fetch(
-            `/api/orders?pv=1&active=1&planning_date=${planningDate}&limit=1`,
-            { signal: controller.signal },
-          ),
+          fetch(`/api/orders?${existingOrderParams}`, {
+            signal: controller.signal,
+          }),
         ]);
         const result = await response.json();
         const existing = await existingResponse.json();
@@ -839,27 +851,71 @@ export function ReplenishmentReviewClient({
     );
   };
 
-  const openConfirmModal = () => {
-    if (!data) return;
-    const items = activeOrderSelections.filter(
-      (item) => item.requested_quantity > 0,
-    );
-    if (!items.length) {
-      alert(
-        supplier
-          ? `No hay productos seleccionados con cantidad mayor a 0 para el proveedor ${
-              supplier === "__SIN_PROVEEDOR__" ? "Sin proveedor" : supplier
-            }.`
-          : "No hay productos seleccionados con cantidad mayor a 0 para solicitar.",
+  const fetchCompleteSelection = async (
+    targetSupplier: string | null,
+  ): Promise<PreparedSelection> => {
+    const params = new URLSearchParams({
+      branch_id: branchId,
+      planning_date: planningDate,
+      complete: "true",
+      sort: "RUBRO_ASC",
+    });
+    if (targetSupplier) params.set("supplier", targetSupplier);
+
+    const response = await fetch(`/api/replenishment/weekly?${params}`);
+    const result = await response.json();
+    if (!response.ok)
+      throw new Error(
+        result.message ||
+          result.error ||
+          "No pudimos cargar el pedido completo.",
       );
-      return;
+
+    return buildCompleteSelection({
+      items: (result.items as Item[]) || [],
+      branchId,
+      planningDate,
+      requestedMap: requested,
+      selectedMap: selected,
+    });
+  };
+
+  const closeConfirmModal = () => {
+    setShowConfirmModal(false);
+    setPreparedConfirmation(null);
+  };
+
+  const openConfirmModal = async () => {
+    if (!data || preparingSelection) return;
+    setPreparingSelection(true);
+    try {
+      const prepared = await fetchCompleteSelection(supplier || null);
+      const items = prepared.selections.filter(
+        (item) => item.requested_quantity > 0,
+      );
+      if (!items.length) {
+        alert(
+          supplier
+            ? `No hay productos seleccionados con cantidad mayor a 0 para el proveedor ${
+                supplier === "__SIN_PROVEEDOR__" ? "Sin proveedor" : supplier
+              }.`
+            : "No hay productos seleccionados con cantidad mayor a 0 para solicitar.",
+        );
+        return;
+      }
+      setPreparedConfirmation(prepared);
+      setShowConfirmModal(true);
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setPreparingSelection(false);
     }
-    setShowConfirmModal(true);
   };
 
   const executeConfirm = async () => {
-    if (!data) return;
-    const items = activeOrderSelections.filter(
+    const prepared = preparedConfirmation;
+    if (!data || !prepared) return;
+    const items = prepared.selections.filter(
       (item) => item.requested_quantity > 0,
     );
     if (!items.length) return;
@@ -885,7 +941,7 @@ export function ReplenishmentReviewClient({
             branchId,
             planningDate,
           });
-          setShowConfirmModal(false);
+          closeConfirmModal();
           setError(
             `Ya existe una solicitud activa para esta semana (#${result.order_number ?? result.order_id}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
           );
@@ -903,7 +959,7 @@ export function ReplenishmentReviewClient({
           branchId,
           planningDate,
         });
-        setShowConfirmModal(false);
+        closeConfirmModal();
         setError(
           `Ya existe una solicitud activa para esta semana (#${result.order_number ?? existingId}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
         );
@@ -926,6 +982,17 @@ export function ReplenishmentReviewClient({
         } catch {}
         setDraftRestored(false);
       } else {
+        // Deselección persistente: evita que una preparación posterior del
+        // pedido completo re-incluya el proveedor ya confirmado.
+        setSelected((prev) => {
+          const next = { ...prev };
+          for (const it of items) {
+            const key = requestedKey(branchId, planningDate, it.article_id);
+            next[key] = false;
+          }
+          selectedRef.current = next;
+          return next;
+        });
         setSelectedItems((prev) => {
           const next = { ...prev };
           for (const it of items) {
@@ -936,7 +1003,7 @@ export function ReplenishmentReviewClient({
         });
       }
 
-      setShowConfirmModal(false);
+      closeConfirmModal();
       setError(null);
       setAuthError(false);
     } catch (cause) {
@@ -1049,10 +1116,13 @@ export function ReplenishmentReviewClient({
         });
       } else if (mode === "selected" || mode === "all_selected") {
         const isAll = mode === "all_selected" || !supplier;
-        const targetSelections = isAll ? globalSelections : activeOrderSelections;
-        const exportList: ReplenishmentExportItem[] = targetSelections
+        const prepared = await fetchCompleteSelection(
+          mode === "all_selected" ? null : supplier || null,
+        );
+        const preparedRegistry = { ...itemRegistry, ...prepared.registry };
+        const exportList: ReplenishmentExportItem[] = prepared.selections
           .map((sel) => {
-            const meta = itemRegistry[sel.article_id];
+            const meta = preparedRegistry[sel.article_id];
             return {
               article_id: sel.article_id,
               description: meta?.description ?? `Artículo ${sel.article_id}`,
@@ -1116,6 +1186,11 @@ export function ReplenishmentReviewClient({
       setExporting(false);
     }
   };
+
+  const confirmSelections = preparedConfirmation?.selections ?? [];
+  const confirmRegistry = preparedConfirmation
+    ? { ...itemRegistry, ...preparedConfirmation.registry }
+    : itemRegistry;
 
   return (
     <main className="orders-shell replenishment-review-shell">
@@ -1311,16 +1386,19 @@ export function ReplenishmentReviewClient({
             disabled={
               !data ||
               confirming ||
+              preparingSelection ||
               confirmedOrder !== null ||
               currentExistingOrder !== null
             }
-            onClick={openConfirmModal}
+            onClick={() => void openConfirmModal()}
           >
             {confirmedOrder
               ? `Solicitud #${confirmedOrder} confirmada`
-              : confirming
-                ? "Confirmando..."
-                : "Revisar y confirmar pedido"}
+              : preparingSelection
+                ? "Preparando pedido completo..."
+                : confirming
+                  ? "Confirmando..."
+                  : "Revisar y confirmar pedido"}
           </button>
         </div>
       </section>
@@ -1950,7 +2028,7 @@ export function ReplenishmentReviewClient({
       {showConfirmModal && (
         <div
           className="export-modal-backdrop"
-          onClick={() => !confirming && setShowConfirmModal(false)}
+          onClick={() => !confirming && closeConfirmModal()}
         >
           <div
             className="confirm-review-modal-card"
@@ -2000,9 +2078,8 @@ export function ReplenishmentReviewClient({
                 <span>Productos a solicitar</span>
                 <strong>
                   {
-                    activeOrderSelections.filter(
-                      (s) => s.requested_quantity > 0,
-                    ).length
+                    confirmSelections.filter((s) => s.requested_quantity > 0)
+                      .length
                   }
                 </strong>
               </div>
@@ -2010,7 +2087,7 @@ export function ReplenishmentReviewClient({
                 <span>Unidades totales</span>
                 <strong>
                   {units.format(
-                    activeOrderSelections.reduce(
+                    confirmSelections.reduce(
                       (sum, item) => sum + item.requested_quantity,
                       0,
                     ),
@@ -2054,10 +2131,10 @@ export function ReplenishmentReviewClient({
                   </tr>
                 </thead>
                 <tbody>
-                  {activeOrderSelections
+                  {confirmSelections
                     .filter((sel) => sel.requested_quantity > 0)
                     .map((sel) => {
-                      const meta = itemRegistry[sel.article_id];
+                      const meta = confirmRegistry[sel.article_id];
                       const isBulto = Boolean(
                         meta?.package_units && meta.package_units > 1,
                       );
@@ -2122,7 +2199,7 @@ export function ReplenishmentReviewClient({
                 type="button"
                 className="order-secondary"
                 disabled={confirming}
-                onClick={() => setShowConfirmModal(false)}
+                onClick={closeConfirmModal}
               >
                 ← Volver a modificar cantidades
               </button>

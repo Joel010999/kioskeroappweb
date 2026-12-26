@@ -1,16 +1,16 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+﻿import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthorizationContext } from "@/server/auth/context";
 
 const {
   createOrder,
-  getAuthorizedContext,
+  getCurrentUser,
   getAuthorizedScope,
   listBranchReplenishmentOrders,
   listOrders,
   listWarehouseOrders,
 } = vi.hoisted(() => ({
   createOrder: vi.fn(),
-  getAuthorizedContext: vi.fn(),
+  getCurrentUser: vi.fn(),
   getAuthorizedScope: vi.fn(),
   listBranchReplenishmentOrders: vi.fn(),
   listOrders: vi.fn(),
@@ -23,8 +23,10 @@ vi.mock("@/server/orders/repository", () => ({
   listOrders,
   listWarehouseOrders,
 }));
+vi.mock("@/server/auth/context", () => ({
+  getCurrentUser,
+}));
 vi.mock("@/server/auth/scope", () => ({
-  getAuthorizedContext,
   getAuthorizedScope,
 }));
 vi.mock("@/server/analytics/weekly-replenishment", () => ({
@@ -48,14 +50,14 @@ const pv2: AuthorizationContext = {
 
 describe("GET /api/orders?pv=1", () => {
   beforeEach(() => {
-    getAuthorizedContext.mockReset();
+    getCurrentUser.mockReset();
     getAuthorizedScope.mockReset();
     listBranchReplenishmentOrders.mockReset();
     listBranchReplenishmentOrders.mockResolvedValue({ total: 0, rows: [] });
   });
 
   it("uses PV1's session branch for its own weekly request", async () => {
-    getAuthorizedContext.mockResolvedValue(pv1);
+    getCurrentUser.mockResolvedValue(pv1);
 
     const response = await GET(
       new Request(
@@ -74,7 +76,7 @@ describe("GET /api/orders?pv=1", () => {
   });
 
   it("uses PV2's session branch for its own weekly request", async () => {
-    getAuthorizedContext.mockResolvedValue(pv2);
+    getCurrentUser.mockResolvedValue(pv2);
 
     const response = await GET(
       new Request(
@@ -90,7 +92,7 @@ describe("GET /api/orders?pv=1", () => {
   });
 
   it("rejects an origin branch injected through the query string", async () => {
-    getAuthorizedContext.mockResolvedValue(pv1);
+    getCurrentUser.mockResolvedValue(pv1);
 
     const response = await GET(
       new Request(
@@ -102,8 +104,26 @@ describe("GET /api/orders?pv=1", () => {
     expect(listBranchReplenishmentOrders).not.toHaveBeenCalled();
   });
 
+  it("passes target_supplier through to the replenishment list", async () => {
+    getCurrentUser.mockResolvedValue(pv1);
+
+    const response = await GET(
+      new Request(
+        "http://localhost/api/orders?pv=1&active=1&planning_date=2026-09-12&target_supplier=50350",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(listBranchReplenishmentOrders).toHaveBeenCalledWith(
+      { organizationId: 1, originBranchId: 2, destinationBranchId: 1 },
+      expect.objectContaining({
+        targetSupplier: "50350",
+      }),
+    );
+  });
+
   it("does not let branch_id or source_id change the session branch", async () => {
-    getAuthorizedContext.mockResolvedValue(pv1);
+    getCurrentUser.mockResolvedValue(pv1);
 
     const response = await GET(
       new Request(

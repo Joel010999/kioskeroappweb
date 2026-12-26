@@ -609,9 +609,20 @@ export function OrderDetailClient({
           active={surface === "warehouse" ? "warehouse" : "orders"}
           branchId={branchId}
         />
-        <div className="orders-loading">
-          <div className="skeleton" />
-        </div>
+        {/* QA-025: si la carga falló (ej. pedido inexistente) el skeleton no puede
+            quedar girando para siempre — se muestra el error con salida a la lista. */}
+        {error ? (
+          <section className="orders-error">
+            <p>{error}</p>
+            <a className="order-link" href={surface === "warehouse" ? "/orders/warehouse" : "/orders"}>
+              Volver a pedidos
+            </a>
+          </section>
+        ) : (
+          <div className="orders-loading">
+            <div className="skeleton" />
+          </div>
+        )}
       </main>
     );
   const operational =

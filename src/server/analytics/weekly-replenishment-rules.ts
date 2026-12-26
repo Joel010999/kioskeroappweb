@@ -134,6 +134,7 @@ export function weeklyDecision(input: {
   isDiscrete?: boolean;
   baseStock?: number | null;
   pendingOrderQuantity?: number;
+  seasonalWeekly?: number | null;
 }) {
   const coverageDays = input.coverageDays ?? REPLENISHMENT_COVERAGE_DAYS;
   const demandTarget = calculateTargetStock(input.medianDemand, coverageDays);
@@ -146,8 +147,13 @@ export function weeklyDecision(input: {
   const hasBaseStock = input.baseStock !== undefined && input.baseStock !== null;
   const normalizedBase = hasBaseStock ? Math.max(0, input.baseStock as number) : null;
 
+  // QA-008: una previsión estacional positiva (ventas del año pasado en las semanas que
+  // vienen) es evidencia de demanda aunque las semanas recientes retrospectivas hayan
+  // sido flojas o nulas — es el caso típico de inicio de temporada (Pan Dulce, Sidra).
+  const hasSeasonalEvidence = (input.seasonalWeekly ?? 0) > 0;
+
   if (normalizedBase !== null) {
-    if (input.activeWeeks === 0 && normalizedBase === 0) {
+    if (input.activeWeeks === 0 && normalizedBase === 0 && !hasSeasonalEvidence) {
       return { status: "NO_DEMAND" as const, targetStock: 0, suggestedQuantity: 0 };
     }
 
@@ -156,7 +162,7 @@ export function weeklyDecision(input: {
       return { status: "IRREGULAR_DEMAND" as const, targetStock: Math.max(demandTarget, normalizedBase), suggestedQuantity: null };
     }
 
-    const trustedDemandTarget = input.activeWeeks >= 3 && !irregular ? demandTarget : 0;
+    const trustedDemandTarget = (input.activeWeeks >= 3 || hasSeasonalEvidence) && !irregular ? demandTarget : 0;
     const targetStock = Math.max(trustedDemandTarget, normalizedBase);
     const rawSuggested = Math.max(0, targetStock - available);
     const suggestedQuantity = input.isDiscrete ? Math.ceil(rawSuggested) : rawSuggested;
@@ -167,9 +173,9 @@ export function weeklyDecision(input: {
     };
   }
 
-  if (input.activeWeeks === 0) return { status: "NO_DEMAND" as const, targetStock: 0, suggestedQuantity: 0 };
-  if (input.activeWeeks < 3) return { status: "INSUFFICIENT_HISTORY" as const, targetStock: null, suggestedQuantity: null };
-  if (isIrregularWeeklyDemand(input.medianDemand, input.maxDemand)) return { status: "IRREGULAR_DEMAND" as const, targetStock: demandTarget, suggestedQuantity: null };
+  if (input.activeWeeks === 0 && !hasSeasonalEvidence) return { status: "NO_DEMAND" as const, targetStock: 0, suggestedQuantity: 0 };
+  if (input.activeWeeks < 3 && !hasSeasonalEvidence) return { status: "INSUFFICIENT_HISTORY" as const, targetStock: null, suggestedQuantity: null };
+  if (input.activeWeeks >= 3 && isIrregularWeeklyDemand(input.medianDemand, input.maxDemand)) return { status: "IRREGULAR_DEMAND" as const, targetStock: demandTarget, suggestedQuantity: null };
 
   const rawSuggested = Math.max(0, demandTarget - available);
   const suggestedQuantity = input.isDiscrete ? Math.ceil(rawSuggested) : rawSuggested;

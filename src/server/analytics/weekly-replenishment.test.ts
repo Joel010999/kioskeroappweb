@@ -71,6 +71,13 @@ describe("getWeeklyReplenishment catalog completeness, cutoffs & 42P01 resilienc
     expect(sqlLog[0]).not.toContain("(stock_current + pending_order_quantity)");
     expect(sqlLog[0]).toContain("GREATEST(0, stock_current)");
     expect(sqlLog[0]).toContain("GREATEST(0, target_stock_calc - GREATEST(0, stock_current))");
+    // QA-009: las semanas pre-corte se excluyen de la grilla de métricas (no se rellenan con cero)
+    expect(sqlLog[0]).toContain("valid_grid AS");
+    expect(sqlLog[0]).toContain("cutoffs_cfg gc ON gc.article_id = g.article_id");
+    expect(sqlLog[0]).toContain("FROM valid_grid");
+    // QA-008: la evidencia estacional participa en las compuertas de decisión
+    expect(sqlLog[0]).toContain("active_weeks = 0 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 'NO_DEMAND'");
+    expect(sqlLog[0]).toContain("active_weeks < 3 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 'INSUFFICIENT_HISTORY'");
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({
       article_id: 522,

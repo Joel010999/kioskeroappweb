@@ -289,6 +289,7 @@ export function formatReplenishmentResponse(data: {
     stockDepot: number | null;
     suggestedQuantity: number;
     weeklyDemand: number | null;
+    status?: string | null;
   }>;
   totalSuggested: number;
   depotProvenance?: BranchProvenance;
@@ -320,9 +321,22 @@ export function formatReplenishmentResponse(data: {
     lines.push("⚠️ *Aviso Depósito:* El stock de Depósito no cuenta con conexión en tiempo real confirmada. Se recomienda verificar existencias físicas antes de confirmar despachos.\n");
   }
 
-  lines.push("*Principales sugerencias recomendadas:*");
+  // QA-030: los artículos con stock negativo no reciben sugerencia automática — el motor
+  // los marca NEGATIVE_STOCK con cantidad NULL. Mostrarlos como "Pedir: 0 u." era incorrecto
+  // y peligroso (parecía que no había que hacer nada). Van en sección separada de revisión
+  // manual, conservando el valor negativo real del stock.
+  const negativeItems = data.items.filter(
+    (item) => item.status === "NEGATIVE_STOCK" || item.stockCurrent < 0
+  );
+  const regularItems = data.items.filter(
+    (item) => !(item.status === "NEGATIVE_STOCK" || item.stockCurrent < 0)
+  );
 
-  for (const item of data.items) {
+  if (regularItems.length > 0) {
+    lines.push("*Principales sugerencias recomendadas:*");
+  }
+
+  for (const item of regularItems) {
     let depotInfo = "";
     if (item.stockDepot !== null) {
       if (data.isDepotCurrent === false) {
@@ -335,6 +349,15 @@ export function formatReplenishmentResponse(data: {
       `• *${item.description}* (Art. \`${item.articleId}\`)\n` +
       `  *Pedir: ${formatStockQty(item.suggestedQuantity)} u.* (Stock actual: ${formatStockQty(item.stockCurrent)} u.${depotInfo})`
     );
+  }
+
+  if (negativeItems.length > 0) {
+    lines.push("\n⚠️ *Revisión manual — stock negativo (sin sugerencia automática):*");
+    for (const item of negativeItems) {
+      lines.push(
+        `• *${item.description}* (Art. \`${item.articleId}\`): stock *${formatStockQty(item.stockCurrent)} u.* — verificar el saldo en el sistema antes de pedir.`
+      );
+    }
   }
 
   lines.push("");
@@ -643,7 +666,7 @@ export function formatLowStockResponse(data: {
   }>;
   provenance?: BranchProvenance;
   isCurrent?: boolean;
-}): string {
+}, pagination?: PaginationOptions): string {
   const rubroHeader = data.rubro ? ` (${formatRubroLabel(data.rubro)})` : "";
   if (data.items.length === 0) {
     const rubroSuffix = data.rubro ? ` para el rubro *${formatRubroLabel(data.rubro)}*` : "";
@@ -672,7 +695,10 @@ export function formatLowStockResponse(data: {
     lines.push(`• *${item.description}* (Art. \`${item.articleId}\`): *${saldoText}*`);
   }
 
-  if (data.total > data.items.length) {
+  const lowStockFooter = buildPaginationFooter(pagination);
+  if (lowStockFooter) {
+    lines.push(`\n${lowStockFooter}`);
+  } else if (data.total > data.items.length) {
     lines.push(`\n_Mostrando los primeros ${data.items.length} de ${data.total} productos registrados con menor stock._`);
   }
 
@@ -735,7 +761,10 @@ export function formatDepositAvailabilityResponse(data: {
     );
   }
 
-  if (data.total > data.items.length) {
+  const depotFooter = buildPaginationFooter(pagination);
+  if (depotFooter) {
+    lines.push(`\n${depotFooter}`);
+  } else if (data.total > data.items.length) {
     lines.push(`\n_Mostrando los primeros ${data.items.length} de ${data.total} productos disponibles en depósito._`);
   }
 

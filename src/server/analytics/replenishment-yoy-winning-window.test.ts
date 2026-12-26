@@ -306,7 +306,8 @@ describe("YoY winning-window coherent metrics (Bombuchas #186 root cause fix)", 
 
     // 3. Preserva cortes históricos, exclusión de pedidos pendientes y filtro temprano de proveedor
     expect(mainSql).toContain("branch_product_history_cutoffs");
-    expect(mainSql).toContain("m.fedepo::date >= hc.cutoff_date");
+    // QA-012: el filtro de corte usa el cast protegido contra fedepo malformado
+    expect(mainSql).toContain("THEN m.fedepo::date END) >= hc.cutoff_date");
     expect(mainSql).not.toContain("(stock_current + pending_order_quantity)");
     expect(mainSql).toContain("p.payload->>'Proveedor'");
 

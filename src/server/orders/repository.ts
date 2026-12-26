@@ -7,7 +7,7 @@ import { canEditOrder, isOperationalQuantityValid, transitionEvent, type OrderEv
 import { resolveRubroName, compareByRubroAndProduct } from "@/server/catalog/rubros";
 import { resolveProductPresentation } from "@/server/catalog/presentations";
 
-type OrderRow = { id: string; order_number?: string | number | null; organization_id: number | null; source_id: string; branch_id: number; status: OrderStatus; created_by: string | null; created_at: string; updated_at: string; confirmed_by: string | null; confirmed_at: string | null; completed_at: string | null; notes: string; order_type: string; origin_branch_id: number | null; destination_branch_id: number | null; planning_date: string | null; item_count: string; requested_units: string; approved_units: string; prepared_units: string; dispatched_units: string; received_units: string };
+type OrderRow = { id: string; order_number?: string | number | null; organization_id: number | null; source_id: string; branch_id: number; status: OrderStatus; created_by: string | null; created_at: string; updated_at: string; confirmed_by: string | null; confirmed_at: string | null; completed_at: string | null; notes: string; order_type: string; origin_branch_id: number | null; destination_branch_id: number | null; planning_date: string | null; target_supplier: string | null; item_count: string; requested_units: string; approved_units: string; prepared_units: string; dispatched_units: string; received_units: string };
 type ItemRow = { id: string; order_id: string; article_id: number; product_name_snapshot: string; suggested_quantity: string | null; requested_quantity: string; stock_at_creation: string; stock_target_at_creation: string | null; confidence_at_creation: string; status_at_creation: string; weekly_demand_at_creation: string | null; planning_date_at_creation: string | null; supplier_code_snapshot: string | null; classification_code_snapshot: string | null; unit_measure_snapshot: string | null; package_units_snapshot?: string | null; bulto_catalog?: string | null; stock_depot?: string | null; approved_quantity: string | null; prepared_quantity: string | null; dispatched_quantity: string | null; received_quantity: string | null; created_at: string; updated_at: string };
 type EventRow = { id: string; order_id: string; event_type: OrderEventType; user_id: string | null; actor_name: string | null; actor_email: string | null; metadata: Record<string, unknown>; created_at: string };
 
@@ -33,7 +33,9 @@ export type Order = Omit<OrderRow, "id" | "order_number" | "item_count" | "reque
 export type OrderEvent = Omit<EventRow, "id" | "order_id"> & { id: number; order_id: number };
 
 const scopeWhere = "o.source_id = $1 AND o.branch_id = $2 AND ($3::integer IS NULL OR o.organization_id = $3)";
-const warehouseOrScopeWhere = `(${scopeWhere} OR (o.organization_id=1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1))`;
+// QA-015: la organización del operario autenticado ($3), nunca hardcodeada — antes cualquier
+// despliegue multi-organización mezclaba pedidos ajenos en las vistas del depósito.
+const warehouseOrScopeWhere = `(${scopeWhere} OR (($3::integer IS NULL OR o.organization_id = $3) AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1))`;
 const scopeValues = (scope: Scope): [string, number, number | null] => [scope.sourceId, scope.branchId, scope.organizationId ?? null];
 const numberOrNull = (value: string | number | null) => value === null ? null : Number(value);
 const orderSelect = `SELECT o.*, COUNT(i.id) AS item_count, COALESCE(SUM(i.requested_quantity), 0) AS requested_units, COALESCE(SUM(i.approved_quantity), 0) AS approved_units, COALESCE(SUM(i.prepared_quantity), 0) AS prepared_units, COALESCE(SUM(i.dispatched_quantity), 0) AS dispatched_units, COALESCE(SUM(i.received_quantity), 0) AS received_units FROM orders o LEFT JOIN order_items i ON i.order_id=o.id`;
@@ -131,14 +133,19 @@ export async function listOrders(scope: Scope, options: { status?: OrderStatus; 
 
 export type WarehouseSummary = { pending: number; inPreparation: number; readyToDispatch: number; dispatched: number; completed: number };
 
-export async function listWarehouseOrders(options: { status?: OrderStatus; originBranchId?: number; planningDate?: string; search?: string; readyToDispatch?: boolean; limit: number; offset: number }) {
-  const values: unknown[] = [options.status ?? null, options.originBranchId ?? null, options.planningDate ?? null, orderSearchValue(options.search), options.readyToDispatch ?? false, options.limit, options.offset];
-  const baseWhere = `o.organization_id=1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1 AND ($1::text IS NULL OR o.status=$1) AND ($2::integer IS NULL OR o.origin_branch_id=$2) AND ($3::date IS NULL OR o.planning_date=$3::date) AND ($4::text IS NULL OR ${orderSearchSql("$4", options.search)})`;
+export async function listWarehouseOrders(options: { organizationId: number | null; status?: OrderStatus; originBranchId?: number; planningDate?: string; search?: string; readyToDispatch?: boolean; limit: number; offset: number }) {
+  // QA-015: la organización llega del contexto autenticado — antes iba hardcodeada a 1
+  // en los tres filtros, rompiendo el aislamiento entre organizaciones.
+  const values: unknown[] = [options.status ?? null, options.originBranchId ?? null, options.planningDate ?? null, orderSearchValue(options.search), options.readyToDispatch ?? false, options.limit, options.offset, options.organizationId];
+  const orgClause = `($8::integer IS NULL OR o.organization_id = $8)`;
+  const baseWhere = `${orgClause} AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1 AND ($1::text IS NULL OR o.status=$1) AND ($2::integer IS NULL OR o.origin_branch_id=$2) AND ($3::date IS NULL OR o.planning_date=$3::date) AND ($4::text IS NULL OR ${orderSearchSql("$4", options.search)})`;
   const readyWhere = "(NOT $5::boolean OR (o.status='IN_PREPARATION' AND NOT EXISTS (SELECT 1 FROM order_items ri WHERE ri.order_id=o.id AND COALESCE(ri.prepared_quantity, 0) < COALESCE(ri.approved_quantity, 0))))";
   const where = `${baseWhere} AND ${readyWhere}`;
   const result = await query<OrderRow>(`${orderSelect} WHERE ${where} GROUP BY o.id ORDER BY CASE o.status WHEN 'CONFIRMED' THEN 1 WHEN 'IN_PREPARATION' THEN 2 WHEN 'DISPATCHED' THEN 3 WHEN 'COMPLETED' THEN 4 WHEN 'CANCELLED' THEN 5 ELSE 6 END, o.planning_date ASC NULLS LAST, o.created_at ASC LIMIT $6 OFFSET $7`, values);
-  const total = await query<{ count: string }>(`SELECT COUNT(*) AS count FROM orders o WHERE ${where}`, values.slice(0, 5));
-  const summary = await query<{ pending: string; in_preparation: string; ready_to_dispatch: string; dispatched: string; completed: string }>("SELECT COUNT(*) FILTER (WHERE o.status='CONFIRMED') AS pending, COUNT(*) FILTER (WHERE o.status='IN_PREPARATION') AS in_preparation, COUNT(*) FILTER (WHERE o.status='IN_PREPARATION' AND NOT EXISTS (SELECT 1 FROM order_items ri WHERE ri.order_id=o.id AND COALESCE(ri.prepared_quantity, 0) < COALESCE(ri.approved_quantity, 0))) AS ready_to_dispatch, COUNT(*) FILTER (WHERE o.status='DISPATCHED') AS dispatched, COUNT(*) FILTER (WHERE o.status='COMPLETED') AS completed FROM orders o WHERE o.organization_id=1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1", []);
+  // Los parámetros posicionales no admiten huecos: $8 exige pasar el array completo
+  // (los valores de LIMIT/OFFSET simplemente no se usan en esta consulta).
+  const total = await query<{ count: string }>(`SELECT COUNT(*) AS count FROM orders o WHERE ${where}`, values);
+  const summary = await query<{ pending: string; in_preparation: string; ready_to_dispatch: string; dispatched: string; completed: string }>(`SELECT COUNT(*) FILTER (WHERE o.status='CONFIRMED') AS pending, COUNT(*) FILTER (WHERE o.status='IN_PREPARATION') AS in_preparation, COUNT(*) FILTER (WHERE o.status='IN_PREPARATION' AND NOT EXISTS (SELECT 1 FROM order_items ri WHERE ri.order_id=o.id AND COALESCE(ri.prepared_quantity, 0) < COALESCE(ri.approved_quantity, 0))) AS ready_to_dispatch, COUNT(*) FILTER (WHERE o.status='DISPATCHED') AS dispatched, COUNT(*) FILTER (WHERE o.status='COMPLETED') AS completed FROM orders o WHERE ${orgClause.replaceAll("$8", "$1")} AND o.order_type='INTERNAL_REPLENISHMENT' AND o.destination_branch_id=1`, [options.organizationId]);
   const counts = summary.rows[0];
   return { total: Number(total.rows[0].count), rows: result.rows.map(mapOrder), summary: { pending: Number(counts.pending), inPreparation: Number(counts.in_preparation), readyToDispatch: Number(counts.ready_to_dispatch), dispatched: Number(counts.dispatched), completed: Number(counts.completed) } satisfies WarehouseSummary };
 }
@@ -156,6 +163,7 @@ export async function listBranchReplenishmentOrders(
     planningDate?: string;
     search?: string;
     activeOnly?: boolean;
+    targetSupplier?: string;
     limit: number;
     offset: number;
   },
@@ -167,13 +175,14 @@ export async function listBranchReplenishmentOrders(
     options.status ?? null,
     options.planningDate ?? null,
     options.activeOnly ?? false,
+    options.targetSupplier ?? null,
   ];
   let searchClause = "";
   if (options.search) {
     values.push(orderSearchValue(options.search));
     searchClause = `AND (${orderSearchSql("$" + values.length, options.search)})`;
   }
-  const where = `o.organization_id=$1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.origin_branch_id=$2 AND o.destination_branch_id=$3 AND ($4::text IS NULL OR o.status=$4) AND ($5::date IS NULL OR o.planning_date=$5::date) AND (NOT $6::boolean OR (o.status <> 'CANCELLED' AND o.status <> 'COMPLETED')) ${searchClause}`;
+  const where = `o.organization_id=$1 AND o.order_type='INTERNAL_REPLENISHMENT' AND o.origin_branch_id=$2 AND o.destination_branch_id=$3 AND ($4::text IS NULL OR o.status=$4) AND ($5::date IS NULL OR o.planning_date=$5::date) AND (NOT $6::boolean OR (o.status <> 'CANCELLED' AND o.status <> 'COMPLETED')) AND ($7::text IS NULL OR o.target_supplier IS NULL OR o.target_supplier = $7) ${searchClause}`;
   const totalValues = [...values];
   values.push(options.limit, options.offset);
   const result = await query<OrderRow>(
@@ -236,11 +245,11 @@ export async function getOrder(scope: Scope, orderId: number) {
   const [items, events] = await Promise.all([
     query<ItemRow>(
       `SELECT oi.*,
-         (SELECT SUM(sl.saldo) FROM stock_levels_raw sl WHERE sl.organization_id = 1 AND sl.branch_id = 1 AND sl.article_id = oi.article_id) AS stock_depot,
+         (SELECT SUM(sl.saldo) FROM stock_levels_raw sl WHERE sl.organization_id = $2 AND sl.branch_id = 1 AND sl.article_id = oi.article_id) AS stock_depot,
          (SELECT p.payload->>'Bulto' FROM products_raw p WHERE p.article_id = oi.article_id AND p.is_present LIMIT 1) AS bulto_catalog
        FROM order_items oi
        WHERE oi.order_id = $1`,
-      [actualOrderId],
+      [actualOrderId, scope.organizationId ?? null],
     ),
     query<EventRow>("SELECT e.*, u.name AS actor_name, u.email AS actor_email FROM order_events e LEFT JOIN users u ON u.id::text=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at, e.id", [actualOrderId]),
   ]);

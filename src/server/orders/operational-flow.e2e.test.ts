@@ -57,6 +57,7 @@ type StoredOrder = {
   originBranchId: number | null;
   destinationBranchId: number | null;
   planningDate: string | null;
+  targetSupplier: string | null;
   idempotencyKey: string | null;
   createdBy: string | null;
   confirmedBy: string | null;
@@ -168,6 +169,7 @@ class IsolatedOperationalFixture {
       originBranchId: null,
       destinationBranchId: null,
       planningDate: null,
+      targetSupplier: null,
       idempotencyKey: null,
       createdBy: PV1_ACTOR,
       confirmedBy: null,
@@ -241,13 +243,22 @@ class IsolatedOperationalFixture {
       );
     }
 
+    if (statement.startsWith("SELECT pg_advisory_xact_lock")) {
+      return rows([]);
+    }
+
     if (
       statement.startsWith(
         "SELECT id FROM orders WHERE order_type='INTERNAL_REPLENISHMENT'",
       )
     ) {
-      const [organizationId, originBranchId, destinationBranchId, planningDate] =
-        values as [number, number, number, string];
+      const [
+        organizationId,
+        originBranchId,
+        destinationBranchId,
+        planningDate,
+        targetSupplier,
+      ] = values as [number, number, number, string, string?];
       const existing = this.orders.find(
         (order) =>
           order.organizationId === organizationId &&
@@ -255,7 +266,11 @@ class IsolatedOperationalFixture {
           order.originBranchId === originBranchId &&
           order.destinationBranchId === destinationBranchId &&
           order.planningDate === planningDate &&
-          order.status !== "CANCELLED",
+          order.status !== "CANCELLED" &&
+          order.status !== "COMPLETED" &&
+          (targetSupplier === undefined ||
+            order.targetSupplier === null ||
+            order.targetSupplier === targetSupplier),
       );
       return rows(existing ? [{ id: String(existing.id) }] : []);
     }
@@ -272,10 +287,20 @@ class IsolatedOperationalFixture {
         destinationBranchId,
         planningDate,
         idempotencyKey,
-        notesOrActorId,
-        maybeActorId,
-      ] = values as [number, string, number, number, string, string, string, string?];
-      const actorId = maybeActorId !== undefined ? maybeActorId : notesOrActorId;
+        ,
+        actorId,
+        targetSupplier,
+      ] = values as [
+        number,
+        string,
+        number,
+        number,
+        string,
+        string,
+        string,
+        string,
+        string | null,
+      ];
       const order: StoredOrder = {
         id: this.nextOrderId++,
         organizationId,
@@ -286,6 +311,7 @@ class IsolatedOperationalFixture {
         originBranchId: branchId,
         destinationBranchId,
         planningDate,
+        targetSupplier: targetSupplier ?? null,
         idempotencyKey,
         createdBy: actorId,
         confirmedBy: actorId,

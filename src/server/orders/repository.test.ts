@@ -30,7 +30,7 @@ describe("branch replenishment orders", () => {
 
     expect(query).toHaveBeenCalledWith(
       expect.stringContaining("o.organization_id=$1"),
-      [1, originBranchId, 1, null, "2026-09-12", true, 25, 0],
+      [1, originBranchId, 1, null, "2026-09-12", true, null, 25, 0],
     );
     expect(String(query.mock.calls[0][0])).toContain("o.origin_branch_id=$2");
     expect(String(query.mock.calls[0][0])).toContain(
@@ -70,7 +70,7 @@ describe("branch replenishment orders", () => {
     );
 
     const sql = String(query.mock.calls[0][0]);
-    expect(sql).toContain("o.id::text = $7");
+    expect(sql).toContain("o.id::text = $8");
     expect(sql).not.toContain("ILIKE");
     expect(query.mock.calls[0][1]).toContain("5");
   });
@@ -88,6 +88,30 @@ describe("branch replenishment orders", () => {
       null,
       "2026-09-12",
       true,
+      null,
+      25,
+      0,
+    ]);
+  });
+
+  it("matches a GENERAL order or the same supplier when targetSupplier is given", async () => {
+    await listBranchReplenishmentOrders(
+      { organizationId: 1, originBranchId: 2, destinationBranchId: 1 },
+      { ...options, targetSupplier: "50350" },
+    );
+
+    const sql = String(query.mock.calls[0][0]);
+    expect(sql).toContain(
+      "o.target_supplier IS NULL OR o.target_supplier = $7",
+    );
+    expect(query.mock.calls[0][1]).toEqual([
+      1,
+      2,
+      1,
+      null,
+      "2026-09-12",
+      true,
+      "50350",
       25,
       0,
     ]);

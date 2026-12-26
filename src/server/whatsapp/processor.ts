@@ -1,6 +1,6 @@
 import { getSenderContext, maskPhone } from "./auth";
 import { registerIncomingMessage, markMessageProcessed, markMessageFailed } from "./deduplication";
-import { parsePaginationCommand, parseUserMessage, formatRubroLabel } from "./router";
+import { parsePaginationCommand, parseUserMessage, formatRubroLabel, buildPeriodForType, argentinaReferenceDate } from "./router";
 import type { BranchTarget, ParsedIntent } from "./types";
 import {
   clearPendingClarification,
@@ -176,6 +176,59 @@ function formatPaginatedListPage(
     };
   }
 
+  if (cached.kind === "STOCK_LOW") {
+    return {
+      text: formatLowStockResponse(
+        {
+          ...(cached.meta.lowStockMeta as {
+            branchName: string;
+            branchId: number;
+            total: number;
+            rubro?: string;
+            provenance?: never;
+            isCurrent?: boolean;
+          }),
+          items: slice as Array<{
+            articleId: number;
+            description: string;
+            saldo: number;
+            stockStatus: "OUT_OF_STOCK" | "AVAILABLE";
+          }>,
+        },
+        pagination
+      ),
+      nextPage: targetPage,
+      reachedEnd: showAll || targetPage >= totalPages,
+    };
+  }
+
+  if (cached.kind === "DEPOSIT_AVAILABILITY") {
+    return {
+      text: formatDepositAvailabilityResponse(
+        {
+          ...(cached.meta.depotMeta as {
+            branchName: string;
+            branchId: number;
+            total: number;
+            rubro?: string;
+            depotProvenance?: never;
+            isDepotCurrent?: boolean;
+          }),
+          items: slice as Array<{
+            articleId: number;
+            description: string;
+            branchStock: number;
+            depotStock: number;
+            rubro?: string;
+          }>,
+        },
+        pagination
+      ),
+      nextPage: targetPage,
+      reachedEnd: showAll || targetPage >= totalPages,
+    };
+  }
+
   // REPLENISHMENT
   const replMeta = cached.meta.replMeta as {
     branchName: string;
@@ -228,7 +281,26 @@ export async function processIncomingMessage(
 
   console.log(`[WHATSAPP PROCESSOR] Processing message id=${messageId} from ${maskPhone(senderPhone)}`);
 
-  // 1b. Mensajes de audio: transcribir con IA y continuar como texto
+  // 2. Authorization check — QA-004: va ANTES de cualquier transcripción de audio.
+  // Antes un audio de un número no autorizado consumía una llamada paga a OpenAI
+  // (transcribeAudio) y recién después se rechazaba al remitente: cualquier desconocido
+  // podía gastar saldo de la API mandando audios.
+  const senderContext = await getSenderContext(senderPhone, senderName, input.configuredAllowedEnv);
+  console.log(
+    `[WHATSAPP PROCESSOR] Authorization check for ${maskPhone(senderPhone)}: ` +
+    `${senderContext.isAuthorized ? "AUTHORIZED" : "UNAUTHORIZED"}`
+  );
+
+  if (!senderContext.isAuthorized) {
+    const replyText = formatUnauthorizedMessage();
+    console.warn(`[WHATSAPP PROCESSOR] Sender ${maskPhone(senderPhone)} unauthorized. Sending restricted notice.`);
+    const res = await sendFn(replyTarget, replyText);
+    console.log(`[WHATSAPP PROCESSOR] Unauthorized notice sent: success=${Boolean(res?.success)}`);
+    await markMessageProcessed(messageId, "UNAUTHORIZED");
+    return { processed: true, intent: "UNAUTHORIZED", replyText };
+  }
+
+  // 1b. Mensajes de audio (solo remitentes autorizados): transcribir con IA y continuar como texto
   let textBody = input.textBody ?? "";
   if (!textBody.trim() && input.audioBuffer && input.audioMimetype) {
     if (!isOpenAiConfigured()) {
@@ -246,22 +318,6 @@ export async function processIncomingMessage(
     }
     console.log(`[WHATSAPP PROCESSOR] Audio transcrito: "${transcription.slice(0, 80)}"`);
     textBody = transcription;
-  }
-
-  // 2. Authorization check
-  const senderContext = await getSenderContext(senderPhone, senderName, input.configuredAllowedEnv);
-  console.log(
-    `[WHATSAPP PROCESSOR] Authorization check for ${maskPhone(senderPhone)}: ` +
-    `${senderContext.isAuthorized ? "AUTHORIZED" : "UNAUTHORIZED"}`
-  );
-
-  if (!senderContext.isAuthorized) {
-    const replyText = formatUnauthorizedMessage();
-    console.warn(`[WHATSAPP PROCESSOR] Sender ${maskPhone(senderPhone)} unauthorized. Sending restricted notice.`);
-    const res = await sendFn(replyTarget, replyText);
-    console.log(`[WHATSAPP PROCESSOR] Unauthorized notice sent: success=${Boolean(res?.success)}`);
-    await markMessageProcessed(messageId, "UNAUTHORIZED");
-    return { processed: true, intent: "UNAUTHORIZED", replyText };
   }
 
   // 3. Conversational context check (prioritize pending clarifications, then active pagination)
@@ -336,6 +392,12 @@ export async function processIncomingMessage(
         const ai = await interpretMessage(textBody, today);
         if (ai && ai.intent && ai.intent !== "UNKNOWN") {
           const branchId = ai.branch === "CENTRO" ? 2 : ai.branch === "JARDIN" ? 3 : ai.branch === "DEPOSITO" ? 1 : undefined;
+          // QA-014: la IA sí interpreta el período ("ayer", "mes pasado") pero antes se
+          // descartaba y las consultas salían con el default del mes corriente. Si la IA
+          // trae período, tiene prioridad sobre el default que dejaron las reglas.
+          const aiPeriod = ai.period
+            ? buildPeriodForType(ai.period, argentinaReferenceDate())
+            : null;
           intent = {
             type: ai.intent as typeof intent.type,
             rawText: textBody,
@@ -350,6 +412,9 @@ export async function processIncomingMessage(
               rubroSearch: ai.rubroSearch ?? intent.slots.rubroSearch,
               targetRubro: ai.rubroSearch ?? intent.slots.targetRubro,
               wantsExcel: ai.wantsExcel ?? intent.slots.wantsExcel,
+              ...(aiPeriod
+                ? { period: aiPeriod.period, periodType: aiPeriod.periodType, periodLabel: aiPeriod.label }
+                : {}),
             },
             confidence: 0.75,
           };
@@ -536,14 +601,35 @@ export async function processIncomingMessage(
       }
 
       case "STOCK_LOW": {
+        // QA-014: se consulta un universo amplio correctamente ordenado (peores faltantes
+        // primero) y se pagina como reposición — antes se truncaba a 10 por código de
+        // artículo y el resto de los faltantes quedaba invisible.
         const lowStockData = await queryLowStock(
           intent.slots.branchTarget,
           intent.slots.branchId,
-          10,
+          500,
           intent.slots.targetRubro,
           intent.slots.supplierCode
         );
-        replyText = formatLowStockResponse(lowStockData);
+        const showAll = Boolean(intent.slots.wantsAllResults);
+        if (!showAll && lowStockData.items.length > WHATSAPP_PAGE_SIZE) {
+          setPaginatedList(senderPhone, {
+            kind: "STOCK_LOW",
+            items: lowStockData.items,
+            pageSize: WHATSAPP_PAGE_SIZE,
+            currentPage: 1,
+            meta: { lowStockMeta: { ...lowStockData, items: undefined } },
+          });
+        } else {
+          clearPaginatedList(senderPhone);
+        }
+        const lowDisplayed = showAll ? lowStockData.items : lowStockData.items.slice(0, WHATSAPP_PAGE_SIZE);
+        replyText = formatLowStockResponse(
+          { ...lowStockData, items: lowDisplayed },
+          lowStockData.items.length > WHATSAPP_PAGE_SIZE
+            ? { page: 1, pageSize: WHATSAPP_PAGE_SIZE, totalCount: lowStockData.items.length, showAll }
+            : undefined
+        );
         break;
       }
 
@@ -552,9 +638,27 @@ export async function processIncomingMessage(
         const depData = await queryDepositAvailability(
           branchId,
           intent.slots.targetRubro,
-          10
+          500
         );
-        replyText = formatDepositAvailabilityResponse(depData);
+        const showAll = Boolean(intent.slots.wantsAllResults);
+        if (!showAll && depData.items.length > WHATSAPP_PAGE_SIZE) {
+          setPaginatedList(senderPhone, {
+            kind: "DEPOSIT_AVAILABILITY",
+            items: depData.items,
+            pageSize: WHATSAPP_PAGE_SIZE,
+            currentPage: 1,
+            meta: { depotMeta: { ...depData, items: undefined } },
+          });
+        } else {
+          clearPaginatedList(senderPhone);
+        }
+        const depDisplayed = showAll ? depData.items : depData.items.slice(0, WHATSAPP_PAGE_SIZE);
+        replyText = formatDepositAvailabilityResponse(
+          { ...depData, items: depDisplayed },
+          depData.items.length > WHATSAPP_PAGE_SIZE
+            ? { page: 1, pageSize: WHATSAPP_PAGE_SIZE, totalCount: depData.items.length, showAll }
+            : undefined
+        );
         break;
       }
 

@@ -1,11 +1,12 @@
-import {
+﻿import {
   createOrder,
   listBranchReplenishmentOrders,
   listOrders,
   listWarehouseOrders,
 } from "@/server/orders/repository";
 import { articleIds, body, notes, orderStatus } from "@/server/orders/request";
-import { getAuthorizedContext, getAuthorizedScope } from "@/server/auth/scope";
+import { getAuthorizedScope } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
 import { ForbiddenError } from "@/server/auth/errors";
 import {
   canAccessBranch,
@@ -25,7 +26,7 @@ export const runtime = "nodejs";
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   return apiResponse(async () => {
-    const context = await getAuthorizedContext();
+    const context = await getCurrentUser();
     const pagination = parsePagination(params);
     const status = params.get("status")
       ? orderStatus(params.get("status"))
@@ -35,6 +36,7 @@ export async function GET(request: Request) {
       if (!canAccessBranch(context, 1)) throw new ForbiddenError();
       return {
         ...(await listWarehouseOrders({
+          organizationId: context.organizationId ?? null,
           status,
           originBranchId: parseOptionalPositiveInteger(
             params.get("origin_branch_id"),
@@ -84,6 +86,8 @@ export async function GET(request: Request) {
             ),
             search: parseSearch(params.get("search")),
             activeOnly: params.get("active") === "1",
+            targetSupplier:
+              params.get("target_supplier")?.trim() || undefined,
             limit: pagination.limit,
             offset: pagination.offset,
           },
@@ -112,7 +116,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const params = new URL(request.url).searchParams;
   return apiResponse(async () => {
-    const context = await getAuthorizedContext();
+    const context = await getCurrentUser();
     const branch = context.memberships.find(
       (m) => m.role === "PV_OPERATOR",
     )?.branchId;

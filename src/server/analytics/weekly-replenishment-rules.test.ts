@@ -351,5 +351,102 @@ describe("weekly replenishment rules", () => {
       expect(irregularWithSufficientStock.suggestedQuantity).toBeNull();
     });
   });
+
+  describe("QA-008: productos de temporada no quedan en cero al inicio de temporada", () => {
+    it("Pan Dulce con 0 semanas activas recientes pero evidencia estacional -> sugiere (no NO_DEMAND)", () => {
+      // Inicio de temporada: las 6 semanas recientes y las mismas del año pasado
+      // fueron fuera de temporada (0 ventas), pero el año pasado las semanas que
+      // vienen vendieron 40/semana. La demanda M3 ya viene mezclada (20).
+      const decision = weeklyDecision({
+        currentStock: 5,
+        activeWeeks: 0,
+        medianDemand: 20,
+        maxDemand: 0,
+        isDiscrete: true,
+        seasonalWeekly: 40,
+      });
+      expect(decision.status).toBe("SUGGESTION_AVAILABLE");
+      expect(decision.targetStock).toBeCloseTo((20 * 20) / 7, 5);
+      expect(decision.suggestedQuantity).toBe(Math.ceil((20 * 20) / 7 - 5));
+    });
+
+    it("estacional con 1-2 semanas recientes y evidencia estacional -> no INSUFFICIENT_HISTORY", () => {
+      const decision = weeklyDecision({
+        currentStock: 0,
+        activeWeeks: 2,
+        medianDemand: 15,
+        maxDemand: 5,
+        isDiscrete: true,
+        seasonalWeekly: 30,
+      });
+      expect(decision.status).toBe("SUGGESTION_AVAILABLE");
+      expect(decision.suggestedQuantity).toBe(Math.ceil((15 * 20) / 7));
+    });
+
+    it("sin evidencia estacional, 0 semanas activas sigue siendo NO_DEMAND", () => {
+      const decision = weeklyDecision({
+        currentStock: 5,
+        activeWeeks: 0,
+        medianDemand: 0,
+        maxDemand: 0,
+        isDiscrete: true,
+        seasonalWeekly: null,
+      });
+      expect(decision.status).toBe("NO_DEMAND");
+    });
+
+    it("sin evidencia estacional, 1-2 semanas activas sigue siendo INSUFFICIENT_HISTORY", () => {
+      const decision = weeklyDecision({
+        currentStock: 0,
+        activeWeeks: 2,
+        medianDemand: 15,
+        maxDemand: 5,
+        isDiscrete: true,
+      });
+      expect(decision.status).toBe("INSUFFICIENT_HISTORY");
+    });
+
+    it("evidencia estacional con baseStock en 0 y 0 semanas activas -> sugiere por demanda estacional", () => {
+      const decision = weeklyDecision({
+        currentStock: 0,
+        activeWeeks: 0,
+        medianDemand: 14,
+        maxDemand: 0,
+        isDiscrete: true,
+        baseStock: 0,
+        seasonalWeekly: 28,
+      });
+      expect(decision.status).toBe("SUGGESTION_AVAILABLE");
+      expect(decision.targetStock).toBeCloseTo((14 * 20) / 7, 5);
+    });
+
+    it("baseStock con evidencia estacional usa la demanda mezclada cuando supera al base", () => {
+      // demanda mezclada 28 -> target demanda 80; baseStock 25 -> gana demanda aunque activeWeeks < 3
+      const decision = weeklyDecision({
+        currentStock: 10,
+        activeWeeks: 1,
+        medianDemand: 28,
+        maxDemand: 5,
+        isDiscrete: true,
+        baseStock: 25,
+        seasonalWeekly: 40,
+      });
+      expect(decision.targetStock).toBe(80);
+      expect(decision.suggestedQuantity).toBe(70);
+    });
+
+    it("stock negativo sigue siendo NEGATIVE_STOCK aun con evidencia estacional", () => {
+      const decision = weeklyDecision({
+        currentStock: -3,
+        activeWeeks: 0,
+        medianDemand: 20,
+        maxDemand: 0,
+        isDiscrete: true,
+        seasonalWeekly: 40,
+      });
+      expect(decision.status).toBe("NEGATIVE_STOCK");
+      expect(decision.suggestedQuantity).toBeNull();
+    });
+  });
 });
 

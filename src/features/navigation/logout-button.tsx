@@ -15,7 +15,7 @@ export function LogoutButton() {
     <button 
       onClick={logout} 
       aria-label="Cerrar sesión"
-      className="refresh"
+      className="refresh logout-button"
       style={{ marginLeft: "8px", justifySelf: "flex-end" }}
     >
       <span>Cerrar sesión</span>

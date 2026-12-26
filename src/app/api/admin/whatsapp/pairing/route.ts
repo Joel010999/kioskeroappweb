@@ -1,4 +1,7 @@
-import { getAuthorizedContext } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
+import { canAdministerPlatform } from "@/server/auth/policies";
+import { ForbiddenError } from "@/server/auth/errors";
+import { DEPOT_BRANCH_ID } from "@/server/analytics/weekly-replenishment";
 import { apiResponse } from "@/app/api/dashboard/_shared";
 import { getEncryptedPairingCode } from "@/server/whatsapp/baileys/pairing-store";
 import { query } from "@/server/db/client";
@@ -7,15 +10,23 @@ export const runtime = "nodejs";
 
 /**
  * Protected administrative endpoint to retrieve the temporary pairing code.
- * Requires active authenticated session. Rejects unauthenticated or unauthorized users.
+ * Requires active authenticated session with platform administration role.
+ * QA-003: antes bastaba cualquier sesión (incluso un operador de punto de venta)
+ * para leer el código y enlazar el bot a otro teléfono.
  * Does NOT expose session credentials, private keys, or tokens.
  */
 export async function GET() {
   return apiResponse(async () => {
-    // 1. Verify caller has authenticated access
-    const context = await getAuthorizedContext();
+    // 1. Verify caller has authenticated access — las APIs usan getCurrentUser directamente
+    // (getAuthorizedContext redirige a /login, que es comportamiento de páginas).
+    const context = await getCurrentUser();
     if (!context || !context.userActive) {
       throw new Error("Unauthorized");
+    }
+
+    // 2. QA-003: control de rol — solo administración de plataforma puede leer el código.
+    if (!canAdministerPlatform(context, DEPOT_BRANCH_ID)) {
+      throw new ForbiddenError("Solo la administración de plataforma puede obtener el código de vinculación.");
     }
 
     // 2. Fetch pending encrypted pairing code (if active and not expired)

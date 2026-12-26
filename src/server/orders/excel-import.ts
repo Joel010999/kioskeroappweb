@@ -35,11 +35,12 @@ export type ValidatedImportItem = {
     | "VALID"
     | "WARNING_MATCHED_BY_NAME"
     | "WARNING_DUPLICATE"
-    | "WARNING_DIRECT_SUPPLIER"
     | "WARNING_INCOMPATIBLE_SUPPLIER"
     | "ERROR_NOT_FOUND"
     | "ERROR_INVALID_QTY"
-    | "ERROR_AMBIGUOUS";
+    | "ERROR_AMBIGUOUS"
+    | "ERROR_INACTIVE"
+    | "ERROR_DIRECT_SUPPLIER";
   message?: string;
   isExcluded?: boolean;
   supplierMismatch?: boolean;
@@ -118,7 +119,7 @@ export function isCategorySeparatorRow(row: any[]): boolean {
 
 const codePatterns = [/^(?:art[ií]culo|art|c[oó]d(?:igo)?|cod_articulo|id|item|sku)$/i];
 const descPatterns = [/^(?:descri(?:pci[oó]n)?|producto|nombre|detalle|articulo)$/i];
-const qtyPatterns = [/^(?:pedido|cantidad|solicitada|cant|cant\.|unidades|a pedir|cant_pedida|ped)$/i];
+const qtyPatterns = [/^(?:pedido|cantidad|solicitada|solicitado|cant|cant\.|unidades|a pedir|cant_pedida|ped)$/i];
 
 function detectHeaderColumns(rawAoa: any[][]): { headerRowIndex: number; codeCol: number; descCol: number; qtyCol: number } | null {
   for (let r = 0; r < Math.min(rawAoa.length, 10); r++) {
@@ -262,12 +263,38 @@ export function parseOrderExcel(buffer: Buffer, filename: string): {
   // Fallback si descCol y codeCol coinciden o alguno falta
   if (codeCol === -1 && descCol !== -1) codeCol = 0;
   if (qtyCol === -1) {
-    // Buscar la última columna numérica
-    const sampleRow = rawAoa.find((r, i) => i > headerRowIndex && r && r.length > 1);
-    if (sampleRow) {
-      qtyCol = sampleRow.length - 1;
-    } else {
-      qtyCol = 2;
+    // Elegir la columna más a la derecha que contenga principalmente cantidades
+    // (números o strings con prefijo numérico como "12 UNID"), excluyendo las
+    // columnas de código/descripción y las cuyo encabezado indica otro significado
+    // (Unidad, Stock, etc.). Nunca caer a ciegas en la última columna: en las
+    // exportaciones del sistema esa columna es "Unidad" y corrompe las cantidades
+    // (QA-010: un pedido de 50 unidades se importaba como 1).
+    const nonQtyHeaderPattern =
+      /unidad|stock|precio|bulto|presentaci|proveedor|rubro|sugerid|aprob|prepar|despach|recibid|observ|marca|estado/i;
+    const headerRow = headerRowIndex >= 0 ? rawAoa[headerRowIndex] : undefined;
+    const sampleRows = rawAoa
+      .filter((r, i) => i > headerRowIndex && r && r.length > 1)
+      .slice(0, 25);
+    if (sampleRows.length > 0) {
+      const width = Math.max(...sampleRows.map((r) => r.length));
+      for (let c = width - 1; c >= 0 && qtyCol === -1; c--) {
+        if (c === codeCol || c === descCol) continue;
+        const headerText =
+          headerRow && headerRow[c] !== undefined && headerRow[c] !== null
+            ? String(headerRow[c]).trim()
+            : "";
+        if (headerText && nonQtyHeaderPattern.test(headerText)) continue;
+        let populated = 0;
+        let numericish = 0;
+        for (const r of sampleRows) {
+          const cell = r[c];
+          if (cell === null || cell === undefined || String(cell).trim() === "")
+            continue;
+          populated++;
+          if (parseQuantityValue(cell) !== null) numericish++;
+        }
+        if (populated > 0 && numericish / populated >= 0.5) qtyCol = c;
+      }
     }
   }
 
@@ -286,6 +313,18 @@ export function parseOrderExcel(buffer: Buffer, filename: string): {
     // Verificar si es fila totalmente vacía
     const hasData = row.some((c) => c !== null && c !== undefined && String(c).trim() !== "");
     if (!hasData) continue;
+
+    // Ignorar filas de totales (las exportaciones del propio sistema cierran con
+    // una fila "TOTALES" que no debe interpretarse como producto).
+    const firstNonEmptyCell = row.find(
+      (c) => c !== null && c !== undefined && String(c).trim() !== "",
+    );
+    if (
+      firstNonEmptyCell !== undefined &&
+      /^totales?$/i.test(String(firstNonEmptyCell).trim())
+    ) {
+      continue;
+    }
 
     // Detectar fila separadora de categoría (ej. "ALMACEN")
     if (isCategorySeparatorRow(row)) {
@@ -362,6 +401,7 @@ export async function validateExcelAgainstCatalog(
     stock_current: string | null;
     depot_stock: string | null;
     supply_mode: string | null;
+    is_active: boolean;
   }>(
     `SELECT p.article_id,
             btrim(p.payload->>'Descripcion') AS description,
@@ -371,7 +411,8 @@ export async function validateExcelAgainstCatalog(
             btrim(p.payload->>'Bulto') AS bulto,
             COALESCE((SELECT SUM(sl.saldo) FROM stock_levels_raw sl WHERE sl.organization_id = p.organization_id AND sl.branch_id = p.branch_id AND sl.article_id = p.article_id), 0) AS stock_current,
             (SELECT SUM(sd.saldo) FROM stock_levels_raw sd WHERE sd.organization_id = p.organization_id AND sd.branch_id = ${DEPOT_BRANCH_ID} AND sd.article_id = p.article_id) AS depot_stock,
-            COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode
+            COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode,
+            COALESCE(NULLIF(btrim(p.payload->>'Estado'), ''), '1') = '1' AS is_active
      FROM products_raw p
      LEFT JOIN branch_product_supply_rules sr ON sr.organization_id = p.organization_id AND sr.branch_id = p.branch_id AND sr.article_id = p.article_id
      WHERE p.organization_id = $1 AND p.branch_id = $2 AND p.is_present`,
@@ -495,7 +536,17 @@ export async function validateExcelAgainstCatalog(
 
     let supplierMismatch = false;
 
-    if (!isSupplierMatch) {
+    // Reglas bloqueantes de catálogo primero: la importación solo admite
+    // artículos activos de Alegón abastecidos por el depósito (QA-011).
+    if (!matchedProd.is_active) {
+      status = "ERROR_INACTIVE";
+      message = "Producto inactivo en Alegón: no puede importarse";
+      errorCount++;
+    } else if (matchedProd.supply_mode === "DIRECT_SUPPLIER") {
+      status = "ERROR_DIRECT_SUPPLIER";
+      message = "Se abastece por proveedor directo: no corresponde a un pedido al depósito";
+      errorCount++;
+    } else if (!isSupplierMatch) {
       status = "WARNING_INCOMPATIBLE_SUPPLIER";
       const supDesc = matchedProd.supplier_code ? `Prov. ${matchedProd.supplier_code}` : "Sin proveedor";
       const targetDesc =
@@ -516,21 +567,13 @@ export async function validateExcelAgainstCatalog(
       status = "WARNING_MATCHED_BY_NAME";
       message = `Asociado por coincidencia exacta de nombre: "${matchedProd.description}"`;
       warningCount++;
-    } else if (matchedProd.supply_mode === "DIRECT_SUPPLIER") {
-      status = "WARNING_DIRECT_SUPPLIER";
-      message = "Suministrado habitualmente por PROVEEDOR DIRECTO";
-      warningCount++;
     } else {
       validCount++;
     }
 
-    if (supplierMismatch && matchedProd.supply_mode === "DIRECT_SUPPLIER") {
-      message = (message ? message + " · " : "") + "Suministrado habitualmente por PROVEEDOR DIRECTO";
-    } else if (isDuplicate && matchedProd.supply_mode === "DIRECT_SUPPLIER") {
-      message = (message ? message + " · " : "") + "Suministrado habitualmente por PROVEEDOR DIRECTO";
+    if (!status.startsWith("ERROR_")) {
+      totalUnits += qty;
     }
-
-    totalUnits += qty;
 
     items.push({
       rowNumber: row.rowNumber,
@@ -637,6 +680,8 @@ export async function confirmOrderFromExcel(
       unit_measure: string | null;
       bulto: string | null;
       stock_current: string | null;
+      supply_mode: string | null;
+      is_active: boolean;
     }>(
       `SELECT p.article_id,
               btrim(p.payload->>'Descripcion') AS description,
@@ -644,13 +689,40 @@ export async function confirmOrderFromExcel(
               btrim(p.payload->>'Proveedor') AS supplier_code,
               btrim(p.payload->>'UnidadMedida') AS unit_measure,
               btrim(p.payload->>'Bulto') AS bulto,
-              COALESCE((SELECT SUM(sl.saldo) FROM stock_levels_raw sl WHERE sl.organization_id = p.organization_id AND sl.branch_id = p.branch_id AND sl.article_id = p.article_id), 0) AS stock_current
+              COALESCE((SELECT SUM(sl.saldo) FROM stock_levels_raw sl WHERE sl.organization_id = p.organization_id AND sl.branch_id = p.branch_id AND sl.article_id = p.article_id), 0) AS stock_current,
+              COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode,
+              COALESCE(NULLIF(btrim(p.payload->>'Estado'), ''), '1') = '1' AS is_active
        FROM products_raw p
+       LEFT JOIN branch_product_supply_rules sr ON sr.organization_id = p.organization_id AND sr.branch_id = p.branch_id AND sr.article_id = p.article_id
        WHERE p.organization_id = $1 AND p.branch_id = $2 AND p.is_present AND p.article_id = ANY($3::integer[])`,
       [scope.organizationId ?? 1, effectiveBranchId, articleIds]
     );
 
     const catalogMap = new Map(catalogRes.rows.map((r) => [r.article_id, r]));
+
+    // Validación estricta de catálogo (QA-011): la importación solo admite
+    // artículos existentes, activos en Alegón y abastecidos por el depósito.
+    const rejected: string[] = [];
+    for (const item of validItems) {
+      const prod = catalogMap.get(item.article_id);
+      if (!prod) {
+        rejected.push(`el artículo ${item.article_id} no existe en el catálogo de la sucursal`);
+        continue;
+      }
+      if (!prod.is_active) {
+        rejected.push(`el artículo ${item.article_id} (${prod.description}) está inactivo en Alegón`);
+      }
+      if ((prod.supply_mode ?? "UNDEFINED") === "DIRECT_SUPPLIER") {
+        rejected.push(`el artículo ${item.article_id} (${prod.description}) se abastece por proveedor directo y no corresponde a un pedido al depósito`);
+      }
+    }
+    if (rejected.length) {
+      const detail = rejected.slice(0, 5).join("; ");
+      const extra = rejected.length > 5 ? ` y ${rejected.length - 5} más` : "";
+      throw new RequestValidationError(
+        `La importación contiene artículos no permitidos: ${detail}${extra}.`,
+      );
+    }
 
     // Validar compatibilidad de proveedor si el pedido está restringido a un proveedor
     if (effectiveTargetSupplier) {
@@ -748,6 +820,8 @@ export async function confirmOrderFromExcel(
       const meta = catalogMap.get(item.article_id);
       const description = meta?.description ?? `Artículo ${item.article_id}`;
       const stockCurrent = meta?.stock_current ? parseFloat(meta.stock_current) : 0;
+      const bultoNum = meta?.bulto ? Number(meta.bulto.trim()) : NaN;
+      const packageUnits = Number.isFinite(bultoNum) && bultoNum > 0 ? bultoNum : null;
       totalUnits += item.requested_quantity;
 
       await client.query(
@@ -768,7 +842,7 @@ export async function confirmOrderFromExcel(
           meta?.supplier_code ?? null,
           meta?.classification_code ?? null,
           meta?.unit_measure ?? null,
-          meta?.bulto ?? null,
+          packageUnits,
         ]
       );
     }

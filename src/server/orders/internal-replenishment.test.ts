@@ -225,7 +225,20 @@ describe("confirmInternalReplenishment – idempotency token", () => {
     );
     expect(insertCall).toBeDefined();
     const params = insertCall![1] as unknown[];
-    expect(params).toContain("internal-replenishment:my-unique-uuid");
+    expect(params).toContain(
+      "internal-replenishment:1:2:2026-09-27:GENERAL:my-unique-uuid",
+    );
+  });
+
+  it("takes a weekly advisory lock scoped by org, branch, depot and planning date", async () => {
+    setupQuery({ insertedId: "401" });
+    await confirmInternalReplenishment(baseInput);
+
+    const lockCall = mockQuery.mock.calls.find((call: any[]) =>
+      call[0].includes("pg_advisory_xact_lock"),
+    );
+    expect(lockCall).toBeDefined();
+    expect(lockCall![1]).toEqual(["internal-replenishment:1:2:1:2026-09-27"]);
   });
 
   // Race condition fix test
@@ -321,6 +334,132 @@ describe("confirmInternalReplenishment – idempotency token", () => {
         (call: any[]) => call[0].includes("INSERT INTO orders"),
       );
       expect(insertCall![1]).toContain("Solicitud semanal PV a depósito - Pedido General");
+      expect(insertCall![1][8]).toBeNull();
+    });
+  });
+
+  describe("supplier-scoped weekly orders", () => {
+    function setupSupplierConflict(
+      activeSupplier: string,
+      insertedId = "301",
+    ) {
+      mockQuery.mockImplementation((sql: string, values?: unknown[]) => {
+        if (sql.includes("branch_product_supply_rules"))
+          return Promise.resolve({
+            rows: [{ article_id: 100, supply_mode: "DEPOT" }],
+          });
+        if (sql.includes("idempotency_key=$1"))
+          return Promise.resolve({ rows: [] });
+        if (
+          sql.includes("order_type='INTERNAL_REPLENISHMENT'") &&
+          !sql.includes("INSERT")
+        ) {
+          // An active order exists for `activeSupplier`; a GENERAL lookup
+          // (no $5 param) also conflicts with it.
+          const conflicts =
+            values === undefined ||
+            values.length === 4 ||
+            values[4] === activeSupplier;
+          return Promise.resolve({ rows: conflicts ? [{ id: "300" }] : [] });
+        }
+        if (sql.includes("INSERT INTO orders"))
+          return Promise.resolve({ rows: [{ id: insertedId }] });
+        return Promise.resolve({ rows: [] });
+      });
+    }
+
+    const activeLookupCall = () =>
+      mockQuery.mock.calls.find(
+        (call: any[]) =>
+          call[0].includes("order_type='INTERNAL_REPLENISHMENT'") &&
+          !call[0].includes("INSERT"),
+      );
+
+    it("creates a new order for supplier B when only supplier A is active", async () => {
+      setupSupplierConflict("50350", "301");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "600207" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "600207",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({ id: 301, created: true });
+
+      const lookup = activeLookupCall();
+      expect(lookup).toBeDefined();
+      expect(lookup![0]).toContain(
+        "target_supplier IS NULL OR target_supplier=$5",
+      );
+      expect(lookup![1]).toEqual([1, 2, 1, "2026-09-27", "600207"]);
+    });
+
+    it("conflicts when the same supplier already has an active order", async () => {
+      setupSupplierConflict("50350");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "50350" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "50350",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({
+        id: 300,
+        created: false,
+        conflict: "EXISTING_WEEKLY_ORDER",
+      });
+    });
+
+    it("blocks a GENERAL order when any supplier order is active", async () => {
+      setupSupplierConflict("50350");
+      const result = await confirmInternalReplenishment(baseInput);
+      expect(result).toEqual({
+        id: 300,
+        created: false,
+        conflict: "EXISTING_WEEKLY_ORDER",
+      });
+
+      const lookup = activeLookupCall();
+      expect(lookup![0]).not.toContain("target_supplier");
+      expect(lookup![1]).toEqual([1, 2, 1, "2026-09-27"]);
+    });
+
+    it("persists target_supplier and scopes the idempotency key by supplier", async () => {
+      setupSupplierConflict("50350", "302");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "600207" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "600207",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({ id: 302, created: true });
+
+      const insertCall = mockQuery.mock.calls.find((call: any[]) =>
+        call[0].includes("INSERT INTO orders"),
+      );
+      expect(insertCall).toBeDefined();
+      expect(insertCall![0]).toContain("target_supplier");
+      const params = insertCall![1] as unknown[];
+      expect(params[8]).toBe("600207");
+      expect(params).toContain(
+        "internal-replenishment:1:2:2026-09-27:600207:tok-aaa-bbb",
+      );
     });
   });
 });

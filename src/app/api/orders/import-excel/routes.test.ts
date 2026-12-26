@@ -10,6 +10,10 @@ vi.mock("@/server/auth/scope", () => ({
   getAuthorizedScope: vi.fn(),
 }));
 
+vi.mock("@/server/auth/context", () => ({
+  getCurrentUser: vi.fn().mockResolvedValue({ userId: 1, organizationId: 1, memberships: [] }),
+}));
+
 vi.mock("@/server/auth/policies", () => ({
   canConfirmReplenishment: vi.fn(),
 }));

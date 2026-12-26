@@ -2,6 +2,8 @@ import { query } from "@/server/db/client";
 import type { Scope } from "@/server/analytics/types";
 import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
 import type { SuggestionConfidence, SuggestionStatus } from "./demand-rules";
+import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
+import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
 
 export { suggestionConfidences, suggestionStatuses } from "./demand-rules";
 export type { SuggestionConfidence, SuggestionStatus } from "./demand-rules";
@@ -26,23 +28,25 @@ function buildSuggestionsSql(includeCutoffsTable: boolean, limitParameter: strin
     ? `LEFT JOIN branch_product_history_cutoffs hc
          ON hc.organization_id = m.organization_id
         AND hc.branch_id = m.branch_id
-        AND hc.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]+$' THEN btrim(m.idarti)::integer ELSE NULL END)`
+        AND hc.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]{1,9}$' THEN btrim(m.idarti)::integer ELSE NULL END)`
     : "";
   const cutoffFilter = includeCutoffsTable
-    ? `AND (hc.cutoff_date IS NULL OR m.fedepo::date >= hc.cutoff_date)`
+    ? `AND (hc.cutoff_date IS NULL OR ${sqlSafeFedepoDateCast("m.fedepo")} >= hc.cutoff_date)`
     : "";
 
   return `
     WITH reference_month AS (
-      SELECT (date_trunc('month', MAX(m.fedepo::timestamp)) - interval '1 month')::date AS end_month
+      SELECT (date_trunc('month', MAX(${sqlSafeFedepoTimestampCast("m.fedepo")})) - interval '1 month')::date AS end_month
       FROM stock_movements_raw m WHERE ${scopeWhere.replaceAll("source_id", "m.source_id").replaceAll("branch_id", "m.branch_id").replaceAll("organization_id", "m.organization_id")}
     ), operational_demand AS (
-      SELECT btrim(m.idarti)::integer AS article_id, date_trunc('month', m.fedepo::timestamp)::date AS month_start, SUM(m.cantidad) AS demand
+      -- QA-026: ventas netas = ventas menos notas de crédito NC_V/NC_F (regla canónica
+      -- de signed-quantity.ts, la misma que ya usa el dashboard).
+      SELECT btrim(m.idarti)::integer AS article_id, date_trunc('month', ${sqlSafeFedepoTimestampCast("m.fedepo")})::date AS month_start, SUM(${signedQuantitySql}) AS demand
       FROM stock_movements_raw m
       ${cutoffJoin}
       WHERE ${scopeWhere.replaceAll("source_id", "m.source_id").replaceAll("branch_id", "m.branch_id").replaceAll("organization_id", "m.organization_id")}
-        AND btrim(m.idarti) ~ '^[0-9]+$'
-        AND TRIM(m.tipomov) = 'VT' AND TRIM(m.codcom) IN ('TICK', 'PRES', 'FACV')
+        AND btrim(m.idarti) ~ '^[0-9]{1,9}$'
+        AND ${netSalesRowSql}
         ${cutoffFilter}
       GROUP BY 1, 2
     ), first_demand AS (

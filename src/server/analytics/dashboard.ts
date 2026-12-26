@@ -1,6 +1,7 @@
 import { query } from "@/server/db/client";
 import { netSalesRowSql, signedQuantitySql } from "@/server/analytics/signed-quantity";
 import type { FreshnessStatus, Granularity, Period, Scope } from "@/server/analytics/types";
+import { sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
 
 const scopeWhere = "source_id = $1 AND branch_id = $2 AND ($3::integer IS NULL OR organization_id = $3)";
 const movementScopeWhere = `m.source_id = $1 AND m.branch_id = $2 AND ($3::integer IS NULL OR m.organization_id = $3)`;
@@ -32,14 +33,14 @@ export async function getOverview(scope: Scope, period: Period) {
       SELECT COALESCE(SUM(${signedQuantitySql}), 0) AS net_units, COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements
       FROM stock_movements_raw m
       WHERE ${movementScopeWhere}
-        AND m.fedepo::timestamp >= $4::date
-        AND m.fedepo::timestamp < $5::date
+        AND ${sqlSafeFedepoTimestampCast("m.fedepo")} >= $4::date
+        AND ${sqlSafeFedepoTimestampCast("m.fedepo")} < $5::date
     ), previous_period AS (
       SELECT COALESCE(SUM(${signedQuantitySql}), 0) AS net_units
       FROM stock_movements_raw m
       WHERE ${movementScopeWhere}
-        AND m.fedepo::timestamp >= $6::date
-        AND m.fedepo::timestamp < $7::date
+        AND ${sqlSafeFedepoTimestampCast("m.fedepo")} >= $6::date
+        AND ${sqlSafeFedepoTimestampCast("m.fedepo")} < $7::date
     ), stock_by_product AS (
       SELECT article_id, SUM(saldo) AS saldo
       FROM stock_levels_raw
@@ -88,13 +89,13 @@ export async function getTimeseries(scope: Scope, period: Period, granularity: G
   const truncation = { day: "day", week: "week", month: "month" }[granularity];
   const result = await query<{ date: string; net_units: string; movements: string }>(`
     SELECT
-      to_char(date_trunc('${truncation}', m.fedepo::timestamp), 'YYYY-MM-DD') AS date,
+      to_char(date_trunc('${truncation}', ${sqlSafeFedepoTimestampCast("m.fedepo")}), 'YYYY-MM-DD') AS date,
       COALESCE(SUM(${signedQuantitySql}), 0) AS net_units,
       COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements
     FROM stock_movements_raw m
     WHERE ${movementScopeWhere}
-      AND m.fedepo::timestamp >= $4::date
-      AND m.fedepo::timestamp < $5::date
+      AND ${sqlSafeFedepoTimestampCast("m.fedepo")} >= $4::date
+      AND ${sqlSafeFedepoTimestampCast("m.fedepo")} < $5::date
     GROUP BY 1
     ORDER BY 1
   `, [...scopeValues(scope), period.from, period.toExclusive]);
@@ -135,11 +136,11 @@ export async function getTopProducts(scope: Scope, period: Period, limit: number
     FROM stock_movements_raw m
     JOIN products_raw p
       ON p.source_id = m.source_id
-      AND p.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]+$' THEN btrim(m.idarti)::integer ELSE NULL END)
+      AND p.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]{1,9}$' THEN btrim(m.idarti)::integer ELSE NULL END)
     WHERE ${movementScopeWhere}
-      AND btrim(m.idarti) ~ '^[0-9]+$'
-      AND m.fedepo::timestamp >= $4::date
-      AND m.fedepo::timestamp < $5::date
+      AND btrim(m.idarti) ~ '^[0-9]{1,9}$'
+      AND ${sqlSafeFedepoTimestampCast("m.fedepo")} >= $4::date
+      AND ${sqlSafeFedepoTimestampCast("m.fedepo")} < $5::date
       ${searchClause}
     GROUP BY p.article_id, p.payload
     ORDER BY net_units DESC, p.article_id ASC
@@ -219,7 +220,7 @@ export async function getAttention(scope: Scope, period: Period) {
     ), period_activity AS (
       SELECT btrim(m.idarti)::integer AS article_id, COUNT(*) FILTER (WHERE ${netSalesRowSql}) AS movements, COALESCE(SUM(${signedQuantitySql}), 0) AS net_units
       FROM stock_movements_raw m
-      WHERE ${movementScopeWhere} AND btrim(m.idarti) ~ '^[0-9]+$' AND m.fedepo::timestamp >= $4::date AND m.fedepo::timestamp < $5::date
+      WHERE ${movementScopeWhere} AND btrim(m.idarti) ~ '^[0-9]{1,9}$' AND ${sqlSafeFedepoTimestampCast("m.fedepo")} >= $4::date AND ${sqlSafeFedepoTimestampCast("m.fedepo")} < $5::date
       GROUP BY 1
     ), stock AS (
       SELECT sl.article_id, sl.depo, sl.bulto, sl.saldo, p.payload->>'Descripcion' AS description, COALESCE(a.movements, 0) AS movements, COALESCE(a.net_units, 0) AS net_units, COALESCE(od.orders_count, 0) AS orders_count

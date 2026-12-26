@@ -11,6 +11,8 @@ import type { SupplyMode } from "@/server/supply/branch-supply-rules";
 import { SQL_RUBRO_EXPRESSION } from "@/server/catalog/rubros";
 import { resolveProductPresentation } from "@/server/catalog/presentations";
 import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
+import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
+import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
 
 export const WEEKLY_REPLENISHMENT_WEEKS = 6;
 
@@ -165,10 +167,10 @@ function buildWeeklyReplenishmentQuery(params: {
     ? `LEFT JOIN branch_product_history_cutoffs hc
          ON hc.organization_id = $2
         AND hc.branch_id = $4
-        AND hc.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]+$' THEN btrim(m.idarti)::integer ELSE NULL END)`
+        AND hc.article_id = (CASE WHEN btrim(m.idarti) ~ '^[0-9]{1,9}$' THEN btrim(m.idarti)::integer ELSE NULL END)`
     : "";
   const cutoffSalesFilter = params.includeCutoffsTable
-    ? `AND (hc.cutoff_date IS NULL OR m.fedepo::date >= hc.cutoff_date)`
+    ? `AND (hc.cutoff_date IS NULL OR ${sqlSafeFedepoDateCast("m.fedepo")} >= hc.cutoff_date)`
     : "";
 
   const baseStockCte = params.includeBaseStockTable
@@ -242,8 +244,11 @@ function buildWeeklyReplenishmentQuery(params: {
     WITH analysis_window AS (
       SELECT date_trunc('week', $1::date)::date - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks' AS from_date,
         date_trunc('week', $1::date)::date AS to_date,
-        date_trunc('week', $1::date - interval '1 year')::date - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks' AS yoy_from_date,
-        date_trunc('week', $1::date - interval '1 year')::date AS yoy_to_date,
+        -- QA-026: las ventanas interanuales usan exactamente 52 semanas (364 días) hacia atrás,
+        -- igual que la ventana de tendencia M3. Antes se usaba '- 1 year' calendario, que en lunes
+        -- y años bisiestos queda desfasado una semana respecto del mismo día de semana del año pasado.
+        (date_trunc('week', $1::date)::date - interval '364 days' - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks')::date AS yoy_from_date,
+        (date_trunc('week', $1::date)::date - interval '364 days')::date AS yoy_to_date,
         -- ventana de tendencia estacional: las mismas 6 semanas del análisis, exactamente 52 semanas atrás
         (date_trunc('week', $1::date)::date - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks' - interval '364 days')::date AS ly_recent_from_date,
         (date_trunc('week', $1::date)::date - interval '364 days')::date AS ly_recent_to_date,
@@ -267,7 +272,7 @@ function buildWeeklyReplenishmentQuery(params: {
         NULLIF(btrim(p.payload->>'Proveedor'), '') AS supplier_code,
         p.payload->>'Clasificacion' AS classification_code,
         ${SQL_RUBRO_EXPRESSION} AS rubro,
-        p.payload->>'UnidadMedida' AS unit_measure,
+        btrim(p.payload->>'UnidadMedida') AS unit_measure,
         p.payload->>'Bulto' AS bulto_raw,
         COALESCE(NULLIF(btrim(p.payload->>'Estado'), ''), '1') = '1' AS is_active
       FROM products_raw p
@@ -277,13 +282,16 @@ function buildWeeklyReplenishmentQuery(params: {
         ${params.catalogSupplierClause ?? ""}
       ORDER BY p.article_id, p.is_present DESC
     ), sales AS (
-      SELECT btrim(m.idarti)::integer AS article_id, date_trunc('week', m.fedepo::timestamp)::date AS week_start, SUM(m.cantidad) AS quantity
+      -- QA-026: ventas netas = facturas de venta menos notas de crédito NC_V/NC_F,
+      -- la misma regla canónica del dashboard (signed-quantity.ts). Antes las NC no se
+      -- descontaban: una venta anulada inflaba la demanda y disparaba falsos IRREGULAR_DEMAND.
+      SELECT btrim(m.idarti)::integer AS article_id, date_trunc('week', ${sqlSafeFedepoTimestampCast("m.fedepo")})::date AS week_start, SUM(${signedQuantitySql}) AS quantity
       FROM stock_movements_raw m
       ${cutoffJoin}
       WHERE m.organization_id = $2 AND m.source_id = $3 AND m.branch_id = $4
-        AND btrim(m.idarti) ~ '^[0-9]+$'
+        AND btrim(m.idarti) ~ '^[0-9]{1,9}$'
         AND btrim(m.idarti)::integer IN (SELECT cp.article_id FROM catalog_products cp)
-        AND TRIM(m.tipomov) = 'VT' AND TRIM(m.codcom) IN ('TICK', 'PRES', 'FACV')
+        AND ${netSalesRowSql}
         -- fedepo es texto ISO 8601 de longitud uniforme (verificado en producción): la comparación
         -- como texto es cronológicamente equivalente. Las subconsultas escalares se evalúan una
         -- sola vez (initplan) y permiten a Postgres usar el índice btree de fedepo.
@@ -324,6 +332,16 @@ function buildWeeklyReplenishmentQuery(params: {
         FROM (SELECT DISTINCT article_id FROM sales) sa CROSS JOIN yoy_weeks yw
       ) grid
       LEFT JOIN sales s ON s.article_id = grid.article_id AND s.week_start = grid.week_start
+    ), valid_grid AS (
+      -- QA-009: las semanas completamente anteriores al corte de historia del artículo
+      -- no son demanda cero — son historia invalidada. Excluirlas de la grilla evita que
+      -- el relleno con ceros diluya la mediana y el promedio (ej. real 30, calculado 15).
+      -- Se conservan las semanas que contienen al menos un día post-corte; dentro de ellas,
+      -- las semanas sin ventas sí cuentan como cero porque son demanda real observada.
+      SELECT g.article_id, g.week_start, g.is_yoy, g.quantity
+      FROM metric_grid g
+      LEFT JOIN cutoffs_cfg gc ON gc.article_id = g.article_id
+      WHERE gc.cutoff_date IS NULL OR (g.week_start + interval '1 week')::date > gc.cutoff_date
     ), metrics_agg AS (
       -- Una sola pasada de agregación calcula la tupla completa de ambas ventanas,
       -- en vez de un CTE por ventana unido con nested loop.
@@ -338,7 +356,7 @@ function buildWeeklyReplenishmentQuery(params: {
         AVG(quantity) FILTER (WHERE is_yoy) AS weekly_average_yoy,
         MAX(quantity) FILTER (WHERE is_yoy) AS weekly_max_yoy,
         MIN(quantity) FILTER (WHERE is_yoy) AS weekly_min_yoy
-      FROM metric_grid
+      FROM valid_grid
       GROUP BY article_id
     ), trend_sums AS (
       -- sumas para el factor de tendencia: últimas 6 semanas vs. las mismas 6 semanas hace un año
@@ -433,7 +451,9 @@ function buildWeeklyReplenishmentQuery(params: {
         COALESCE(dc.committed_qty, 0) AS depot_committed_quantity,
         cc.cutoff_date::text AS history_cutoff_date,
         COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode,
-        CASE WHEN UPPER(p.unit_measure) IN ('KG', 'KILO', 'KILOS', 'L', 'LITRO', 'LITROS') THEN false ELSE true END AS is_discrete
+        -- QA-026: btrim defensivo — Alegón envía 'KG ' con espacios trailing, que antes no
+        -- coincidía con 'KG' y el artículo continuo terminaba redondeado a entero (CEIL).
+        CASE WHEN UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LITRO', 'LITROS') THEN false ELSE true END AS is_discrete
       FROM catalog_products p
       LEFT JOIN metrics m ON m.article_id = p.article_id
       LEFT JOIN stock_pv sp ON sp.article_id = p.article_id
@@ -458,16 +478,19 @@ function buildWeeklyReplenishmentQuery(params: {
     ), target_resolved AS (
       SELECT *,
         CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END AS demand_target_calc,
+        -- QA-008: una previsión estacional positiva (ventas del año pasado en las semanas
+        -- que vienen) es evidencia de demanda aunque las semanas retrospectivas hayan sido
+        -- flojas o nulas — es el caso típico de inicio de temporada (Pan Dulce, Sidra).
         CASE
           WHEN base_stock IS NOT NULL THEN
             GREATEST(
-              CASE WHEN active_weeks >= 3 AND NOT irregular_demand
+              CASE WHEN (active_weeks >= 3 OR COALESCE(seasonal_weekly, 0) > 0) AND NOT irregular_demand
                 THEN (CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END)
                 ELSE 0
               END,
               base_stock
             )
-          WHEN active_weeks = 0 THEN 0
+          WHEN active_weeks = 0 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 0
           ELSE (CASE WHEN is_discrete THEN CEIL(demand_coverage) ELSE demand_coverage END)
         END AS effective_target
       FROM target_calc
@@ -482,7 +505,7 @@ function buildWeeklyReplenishmentQuery(params: {
           WHEN stock_current < 0 THEN 'NEGATIVE_STOCK'
           WHEN base_stock IS NOT NULL THEN
             CASE
-              WHEN active_weeks = 0 AND base_stock = 0 THEN 'NO_DEMAND'
+              WHEN active_weeks = 0 AND base_stock = 0 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 'NO_DEMAND'
               WHEN irregular_demand AND GREATEST(0, stock_current) >= base_stock THEN 'IRREGULAR_DEMAND'
               WHEN (
                 CASE WHEN is_discrete
@@ -492,8 +515,8 @@ function buildWeeklyReplenishmentQuery(params: {
               ) > 0 THEN 'SUGGESTION_AVAILABLE'
               ELSE 'NO_SUGGESTION'
             END
-          WHEN active_weeks = 0 THEN 'NO_DEMAND'
-          WHEN active_weeks < 3 THEN 'INSUFFICIENT_HISTORY'
+          WHEN active_weeks = 0 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 'NO_DEMAND'
+          WHEN active_weeks < 3 AND COALESCE(seasonal_weekly, 0) <= 0 THEN 'INSUFFICIENT_HISTORY'
           WHEN irregular_demand THEN 'IRREGULAR_DEMAND'
           WHEN (
             CASE WHEN is_discrete
@@ -708,9 +731,10 @@ export async function getWeeklyReplenishment(options: {
         bulto: row.bulto_raw,
         unitMeasure: row.unit_measure,
       });
+      const seasonalWeekly = numberOrNull(row.seasonal_weekly);
       const warnings = [
         ...(stockCurrent < 0 ? ["NEGATIVE_STOCK"] : []),
-        ...(activeWeeks < 3 ? ["INSUFFICIENT_HISTORY"] : []),
+        ...(activeWeeks < 3 && !(seasonalWeekly !== null && seasonalWeekly > 0) ? ["INSUFFICIENT_HISTORY"] : []),
         ...(row.status === "IRREGULAR_DEMAND" ? ["IRREGULAR_DEMAND"] : []),
         depotState,
       ];

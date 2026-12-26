@@ -93,7 +93,25 @@ export async function confirmInternalReplenishment(input: {
       throw new RequestValidationError(
         "No hay artículos habilitados para generar un pedido al depósito.",
       );
-    const idempotencyKey = `internal-replenishment:${input.idempotencyToken}`;
+    const weeklyLockKey = [
+      "internal-replenishment",
+      input.scope.organizationId,
+      input.scope.branchId,
+      DEPOT_BRANCH_ID,
+      input.planningDate,
+    ].join(":");
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [weeklyLockKey],
+    );
+    const idempotencyKey = [
+      "internal-replenishment",
+      input.scope.organizationId,
+      input.scope.branchId,
+      input.planningDate,
+      input.targetSupplier ?? "GENERAL",
+      input.idempotencyToken,
+    ].join(":");
     const existingByIdempotency = await client.query<{ id: string }>(
       `SELECT id FROM orders WHERE idempotency_key=$1`,
       [idempotencyKey]
@@ -101,14 +119,30 @@ export async function confirmInternalReplenishment(input: {
     if (existingByIdempotency.rows[0])
       return { id: Number(existingByIdempotency.rows[0].id), created: false };
 
+    const existingValues: unknown[] = [
+      input.scope.organizationId,
+      input.scope.branchId,
+      DEPOT_BRANCH_ID,
+      input.planningDate,
+    ];
+    let supplierConflictClause = "";
+    if (input.targetSupplier) {
+      existingValues.push(input.targetSupplier);
+      supplierConflictClause =
+        "AND (target_supplier IS NULL OR target_supplier=$5)";
+    }
     const existing = await client.query<{ id: string }>(
-      `SELECT id FROM orders WHERE order_type='INTERNAL_REPLENISHMENT' AND COALESCE(organization_id,-1)=$1 AND origin_branch_id=$2 AND destination_branch_id=$3 AND planning_date=$4 AND status <> 'CANCELLED' AND status <> 'COMPLETED'`,
-      [
-        input.scope.organizationId,
-        input.scope.branchId,
-        DEPOT_BRANCH_ID,
-        input.planningDate,
-      ],
+      `SELECT id FROM orders
+       WHERE order_type='INTERNAL_REPLENISHMENT'
+         AND COALESCE(organization_id,-1)=$1
+         AND origin_branch_id=$2
+         AND destination_branch_id=$3
+         AND planning_date=$4
+         AND status <> 'CANCELLED'
+         AND status <> 'COMPLETED'
+         ${supplierConflictClause}
+       LIMIT 1`,
+      existingValues,
     );
     if (existing.rows[0])
       return { id: Number(existing.rows[0].id), created: false, conflict: "EXISTING_WEEKLY_ORDER" as const };
@@ -118,7 +152,7 @@ export async function confirmInternalReplenishment(input: {
       : "Solicitud semanal PV a depósito - Pedido General";
 
     const inserted = await client.query<{ id: string }>(
-      `INSERT INTO orders (organization_id,source_id,branch_id,status,order_type,origin_branch_id,destination_branch_id,planning_date,idempotency_key,confirmed_at,notes,created_by,confirmed_by) VALUES ($1,$2,$3,'CONFIRMED','INTERNAL_REPLENISHMENT',$3,$4,$5,$6,now(),$7,$8,$8) ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
+      `INSERT INTO orders (organization_id,source_id,branch_id,status,order_type,origin_branch_id,destination_branch_id,planning_date,idempotency_key,confirmed_at,notes,created_by,confirmed_by,target_supplier) VALUES ($1,$2,$3,'CONFIRMED','INTERNAL_REPLENISHMENT',$3,$4,$5,$6,now(),$7,$8,$8,$9) ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
       [
         input.scope.organizationId,
         input.scope.sourceId,
@@ -128,6 +162,7 @@ export async function confirmInternalReplenishment(input: {
         idempotencyKey,
         orderNotes,
         input.actorId,
+        input.targetSupplier ?? null,
       ],
     );
     if (!inserted.rows[0]) {

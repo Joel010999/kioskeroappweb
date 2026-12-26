@@ -66,6 +66,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
         unit_measure: "UN",
         bulto: "10",
         stock_current: "5",
+        is_active: true,
         depot_stock: "25",
         supply_mode: "DEPOT",
       },
@@ -77,6 +78,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
         unit_measure: "SOBRE",
         bulto: "50",
         stock_current: "20",
+        is_active: true,
         depot_stock: "500",
         supply_mode: "DEPOT",
       },
@@ -88,6 +90,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
         unit_measure: "UN",
         bulto: "12",
         stock_current: "2",
+        is_active: true,
         depot_stock: "100",
         supply_mode: "DEPOT",
       },
@@ -99,6 +102,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
         unit_measure: "ATADO",
         bulto: "10",
         stock_current: "10",
+        is_active: true,
         depot_stock: "0",
         supply_mode: "DIRECT_SUPPLIER",
       },
@@ -110,6 +114,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
         unit_measure: "UN",
         bulto: "24",
         stock_current: "1",
+        is_active: true,
         depot_stock: "50",
         supply_mode: "DEPOT",
       },
@@ -133,9 +138,9 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
 
     // Resumen de validaciones
     expect(validation.summary.totalRows).toBe(7);
-    expect(validation.summary.errorRows).toBe(2); // 999999 (inexistente) y 11109 (0 unidades)
-    expect(validation.summary.warningRows).toBe(2); // 2222 duplicado y 910002 proveedor directo
-    expect(validation.summary.validRows).toBe(5);
+    expect(validation.summary.errorRows).toBe(3); // 999999 (inexistente), 11109 (0 unidades) y 910002 (proveedor directo)
+    expect(validation.summary.warningRows).toBe(1); // 2222 duplicado
+    expect(validation.summary.validRows).toBe(4);
 
     // Verificación de rubro FIGURITAS
     const figuAlbum = validation.items.find((i) => i.articleId === 170012);
@@ -149,10 +154,11 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
     expect(figuSobre?.rubro).toBe("FIGURITAS");
     expect(figuSobre?.requestedQuantity).toBe(100);
 
-    // Verificación de advertencia Proveedor Directo
+    // Verificación de error bloqueante por Proveedor Directo (QA-011)
     const directProd = validation.items.find((i) => i.articleId === 910002);
     expect(directProd).toBeDefined();
-    expect(directProd?.message).toContain("PROVEEDOR DIRECTO");
+    expect(directProd?.status).toBe("ERROR_DIRECT_SUPPLIER");
+    expect(directProd?.message).toMatch(/proveedor directo/i);
 
     // Verificación de advertencia Duplicado
     const duplicates = validation.items.filter((i) => i.articleId === 2222);
@@ -170,7 +176,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
     // 4. Fase de Confirmación: Mónica aprueba los ítems válidos (excluye errores)
     // -------------------------------------------------------------------------
     const itemsToConfirm = validation.items
-      .filter((i) => i.requestedQuantity > 0)
+      .filter((i) => i.requestedQuantity > 0 && !i.status.startsWith("ERROR_"))
       .map((i) => ({
         article_id: i.articleId,
         requested_quantity: i.requestedQuantity,
@@ -223,8 +229,9 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
     expect(orderResult.id).toBe(1042);
     expect(orderResult.order_number).toBe(42);
     // El artículo 2222 aparece dos veces en el archivo (12 + 6 UNID):
-    // se consolida en una sola línea de 18 unidades. Quedan 4 líneas de pedido.
-    expect(orderResult.items_count).toBe(4);
+    // se consolida en una sola línea de 18 unidades. El artículo de proveedor
+    // directo (910002) queda excluido por ser error bloqueante: 3 líneas de pedido.
+    expect(orderResult.items_count).toBe(3);
 
     // 5a. Verificación del INSERT INTO orders:
     // - order_type = 'INTERNAL_REPLENISHMENT'
@@ -247,7 +254,7 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
 
     // 5c. Verificación de los renglones en order_items:
     const itemInserts = executedQueries.filter((q) => q.sql.includes("INSERT INTO order_items"));
-    expect(itemInserts.length).toBe(4);
+    expect(itemInserts.length).toBe(3);
 
     // La línea consolidada del artículo 2222 suma ambas cantidades (12 + 6 = 18)
     const aceiteInsert = itemInserts.find((q) => q.values.includes(2222));
