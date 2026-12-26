@@ -67,10 +67,10 @@ describe("getWeeklyReplenishment catalog completeness, cutoffs & 42P01 resilienc
     expect(sqlLog[0]).toContain("COALESCE(o.origin_branch_id, o.branch_id) = $4");
     expect(sqlLog[0]).not.toContain("o.dispatched_at");
     expect(sqlLog[0]).toContain("AND is_active = true");
-    // Verifica que la sugerencia y el estado no descuenten ni sumen pedidos pendientes
+    // QA-049: la sugerencia y el estado descuentan los pedidos pendientes (sin sumarlos al stock físico)
     expect(sqlLog[0]).not.toContain("(stock_current + pending_order_quantity)");
     expect(sqlLog[0]).toContain("GREATEST(0, stock_current)");
-    expect(sqlLog[0]).toContain("GREATEST(0, target_stock_calc - GREATEST(0, stock_current))");
+    expect(sqlLog[0]).toContain("GREATEST(0, target_stock_calc - GREATEST(0, stock_current) - pending_order_quantity)");
     // QA-009: las semanas pre-corte se excluyen de la grilla de métricas (no se rellenan con cero)
     expect(sqlLog[0]).toContain("valid_grid AS");
     expect(sqlLog[0]).toContain("cutoffs_cfg gc ON gc.article_id = g.article_id");

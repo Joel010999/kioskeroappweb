@@ -295,6 +295,11 @@ export function ReplenishmentReviewClient({
   const [confirming, setConfirming] = useState(false);
   const [preparedConfirmation, setPreparedConfirmation] =
     useState<PreparedSelection | null>(null);
+  // QA-051: el token de idempotencia se genera al abrir el modal de confirmación y se
+  // reutiliza en cada ejecución dentro de la misma sesión del modal. Así, un reintento
+  // (doble clic, error de red) no duplica el pedido, pero cerrar y volver a abrir el
+  // modal sí crea un nuevo intento — permite múltiples pedidos en la misma semana.
+  const [confirmToken, setConfirmToken] = useState<string | null>(null);
   const [preparingSelection, setPreparingSelection] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<number | null>(null);
   const [confirmedOrderId, setConfirmedOrderId] = useState<number | null>(null);
@@ -315,6 +320,8 @@ export function ReplenishmentReviewClient({
     setLoading(true);
     setPlanningDate(newDate);
     setPage(1);
+    setConfirmedOrder(null);
+    setConfirmedOrderId(null);
     const draft = readDraftFromStorage(branchId, newDate);
     setRequested(draft?.requested ?? {});
     setEdited(draft?.edited ?? {});
@@ -510,7 +517,6 @@ export function ReplenishmentReviewClient({
               }
             : null,
         );
-        setConfirmedOrder(null);
       } catch (cause) {
         if (
           !controller.signal.aborted &&
@@ -904,6 +910,7 @@ export function ReplenishmentReviewClient({
         return;
       }
       setPreparedConfirmation(prepared);
+      setConfirmToken(makeIdempotencyToken(branchId, planningDate));
       setShowConfirmModal(true);
     } catch (cause) {
       setError((cause as Error).message);
@@ -929,29 +936,16 @@ export function ReplenishmentReviewClient({
           planning_date: planningDate,
           supplier: supplier || undefined,
           items,
-          idempotency_token: makeIdempotencyToken(branchId, planningDate),
+          idempotency_token: confirmToken ?? makeIdempotencyToken(branchId, planningDate),
         }),
       });
       const result = await response.json();
       if (!response.ok) {
-        if (response.status === 409 && result.error === "ORDER_ALREADY_EXISTS") {
-          setExistingOrder({
-            id: Number(result.order_id),
-            orderNumber: Number(result.order_number ?? result.order_id),
-            branchId,
-            planningDate,
-          });
-          closeConfirmModal();
-          setError(
-            `Ya existe una solicitud activa para esta semana (#${result.order_number ?? result.order_id}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
-          );
-          return;
-        }
         throw new Error(result.error || "No pudimos confirmar la solicitud.");
       }
       if (result.created === false) {
-        // El servidor no creó ni agregó nada (reintento idempotente o pedido
-        // de la semana ya existente): conservar las cantidades ingresadas.
+        // Reintento idempotente del MISMO intento de confirmación (mismo token):
+        // el pedido ya se había registrado, no se agregó nada nuevo.
         const existingId = Number(result.id);
         setExistingOrder({
           id: existingId,
@@ -961,7 +955,7 @@ export function ReplenishmentReviewClient({
         });
         closeConfirmModal();
         setError(
-          `Ya existe una solicitud activa para esta semana (#${result.order_number ?? existingId}). Los productos seleccionados no se agregaron. Podés revisar la solicitud existente con el botón "Solicitud existente".`,
+          `Este pedido ya se había registrado como la solicitud #${result.order_number ?? existingId} (no se duplicó). Podés revisarla con el botón "Solicitud existente".`,
         );
         return;
       }
@@ -1006,6 +1000,10 @@ export function ReplenishmentReviewClient({
       closeConfirmModal();
       setError(null);
       setAuthError(false);
+      // Recargar la proyección: lo recién pedido ya descuenta de la sugerencia (QA-049),
+      // así la pantalla muestra las cantidades reales que faltan y re-confirmar sin
+      // cambios no genera ítems nuevos.
+      setReloadCounter((c) => c + 1);
     } catch (cause) {
       setError((cause as Error).message);
     } finally {
@@ -1347,7 +1345,7 @@ export function ReplenishmentReviewClient({
             className="order-secondary"
             onClick={() => setShowRestoreAllModal(true)}
             title="Restablecer todas las cantidades solicitadas a los valores sugeridos por el sistema"
-            disabled={loading || !data || confirmedOrder !== null}
+            disabled={loading || !data}
           >
             Restaurar sugeridas
           </button>
@@ -1383,22 +1381,15 @@ export function ReplenishmentReviewClient({
 
           <button
             className="order-primary"
-            disabled={
-              !data ||
-              confirming ||
-              preparingSelection ||
-              confirmedOrder !== null ||
-              currentExistingOrder !== null
-            }
+            disabled={!data || confirming || preparingSelection}
             onClick={() => void openConfirmModal()}
+            title="Revisar el pedido y confirmarlo. Se puede pedir más de una vez en la misma semana si hace falta."
           >
-            {confirmedOrder
-              ? `Solicitud #${confirmedOrder} confirmada`
-              : preparingSelection
-                ? "Preparando pedido completo..."
-                : confirming
-                  ? "Confirmando..."
-                  : "Revisar y confirmar pedido"}
+            {preparingSelection
+              ? "Preparando pedido completo..."
+              : confirming
+                ? "Confirmando..."
+                : "Revisar y confirmar pedido"}
           </button>
         </div>
       </section>
@@ -1710,7 +1701,10 @@ export function ReplenishmentReviewClient({
                         {units.format(item.stock_current)}
                         {item.pending_order_quantity !== undefined &&
                           item.pending_order_quantity > 0 && (
-                            <small className="pending-order-note">
+                            <small
+                              className="pending-order-note"
+                              title="Ya viene en camino de pedidos confirmados y descuenta de la cantidad sugerida"
+                            >
                               + {units.format(item.pending_order_quantity)} en pedido
                             </small>
                           )}

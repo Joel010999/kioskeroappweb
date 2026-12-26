@@ -141,9 +141,12 @@ export function weeklyDecision(input: {
 
   if (input.currentStock < 0) return { status: "NEGATIVE_STOCK" as const, targetStock: null, suggestedQuantity: null };
 
-  // El cálculo de reposición consulta exclusivamente el stock real de la sucursal (mínimo 0).
-  // No se suman ni restan pedidos internos pendientes ni en tránsito.
+  // El stock disponible es el stock real de la sucursal (mínimo 0).
+  // QA-049: los pedidos internos pendientes (confirmados, en preparación o despachados,
+  // todavía no recibidos por la sucursal) descuentan de la cantidad sugerida —
+  // "si ya pedí 50 y vienen en camino, no me las sugieras de nuevo".
   const available = Math.max(0, input.currentStock);
+  const pending = Math.max(0, input.pendingOrderQuantity ?? 0);
   const hasBaseStock = input.baseStock !== undefined && input.baseStock !== null;
   const normalizedBase = hasBaseStock ? Math.max(0, input.baseStock as number) : null;
 
@@ -164,7 +167,7 @@ export function weeklyDecision(input: {
 
     const trustedDemandTarget = (input.activeWeeks >= 3 || hasSeasonalEvidence) && !irregular ? demandTarget : 0;
     const targetStock = Math.max(trustedDemandTarget, normalizedBase);
-    const rawSuggested = Math.max(0, targetStock - available);
+    const rawSuggested = Math.max(0, targetStock - available - pending);
     const suggestedQuantity = input.isDiscrete ? Math.ceil(rawSuggested) : rawSuggested;
     return {
       status: suggestedQuantity > 0 ? ("SUGGESTION_AVAILABLE" as const) : ("NO_SUGGESTION" as const),
@@ -177,7 +180,7 @@ export function weeklyDecision(input: {
   if (input.activeWeeks < 3 && !hasSeasonalEvidence) return { status: "INSUFFICIENT_HISTORY" as const, targetStock: null, suggestedQuantity: null };
   if (input.activeWeeks >= 3 && isIrregularWeeklyDemand(input.medianDemand, input.maxDemand)) return { status: "IRREGULAR_DEMAND" as const, targetStock: demandTarget, suggestedQuantity: null };
 
-  const rawSuggested = Math.max(0, demandTarget - available);
+  const rawSuggested = Math.max(0, demandTarget - available - pending);
   const suggestedQuantity = input.isDiscrete ? Math.ceil(rawSuggested) : rawSuggested;
   return { status: suggestedQuantity > 0 ? "SUGGESTION_AVAILABLE" as const : "NO_SUGGESTION" as const, targetStock: demandTarget, suggestedQuantity };
 }

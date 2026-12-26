@@ -119,33 +119,13 @@ export async function confirmInternalReplenishment(input: {
     if (existingByIdempotency.rows[0])
       return { id: Number(existingByIdempotency.rows[0].id), created: false };
 
-    const existingValues: unknown[] = [
-      input.scope.organizationId,
-      input.scope.branchId,
-      DEPOT_BRANCH_ID,
-      input.planningDate,
-    ];
-    let supplierConflictClause = "";
-    if (input.targetSupplier) {
-      existingValues.push(input.targetSupplier);
-      supplierConflictClause =
-        "AND (target_supplier IS NULL OR target_supplier=$5)";
-    }
-    const existing = await client.query<{ id: string }>(
-      `SELECT id FROM orders
-       WHERE order_type='INTERNAL_REPLENISHMENT'
-         AND COALESCE(organization_id,-1)=$1
-         AND origin_branch_id=$2
-         AND destination_branch_id=$3
-         AND planning_date=$4
-         AND status <> 'CANCELLED'
-         AND status <> 'COMPLETED'
-         ${supplierConflictClause}
-       LIMIT 1`,
-      existingValues,
-    );
-    if (existing.rows[0])
-      return { id: Number(existing.rows[0].id), created: false, conflict: "EXISTING_WEEKLY_ORDER" as const };
+    // QA-051: se permiten múltiples pedidos al mismo proveedor en la misma semana.
+    // El sistema recomienda para ~20 días así que no debería ser frecuente, pero ante
+    // un pico inesperado de demanda la sucursal tiene que poder pedir de nuevo.
+    // La protección contra duplicados accidentales queda a cargo de:
+    //   1. la idempotency_key (reintentos de la misma confirmación no duplican), y
+    //   2. QA-049: lo ya pedido descuenta de la sugerencia, así que re-confirmar sin
+    //      cambios produce cantidades en cero (que se filtran antes de llegar acá).
 
     const orderNotes = input.targetSupplier
       ? `Solicitud semanal PV a depósito - Proveedor ${input.targetSupplier}`

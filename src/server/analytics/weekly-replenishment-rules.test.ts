@@ -137,7 +137,7 @@ describe("weekly replenishment rules", () => {
       suggestedQuantity: 55,
     });
 
-    // Los pedidos internos pendientes NO modifican ni reducen la cantidad sugerida
+    // QA-049: los pedidos internos pendientes SÍ descuentan de la cantidad sugerida
     const withPendingOrder = weeklyDecision({
       currentStock: 3,
       activeWeeks: 6,
@@ -149,14 +149,14 @@ describe("weekly replenishment rules", () => {
     });
     // stockTarget = max(demandTarget (3), baseStock (12)) = 12
     // available = max(0, currentStock (3)) = 3
-    // suggested = max(0, 12 - 3) = 9 (los 4 pendientes NO se descuentan)
+    // suggested = max(0, 12 - 3 - 4) = 5 (los 4 pendientes se descuentan)
     expect(withPendingOrder).toEqual({
       status: "SUGGESTION_AVAILABLE",
       targetStock: 12,
-      suggestedQuantity: 9,
+      suggestedQuantity: 5,
     });
 
-    // Sin pedidos pendientes, la sugerencia es exactamente idéntica (9)
+    // Sin pedidos pendientes, la sugerencia es mayor (9)
     const withoutPendingOrder = weeklyDecision({
       currentStock: 3,
       activeWeeks: 6,
@@ -213,13 +213,13 @@ describe("weekly replenishment rules", () => {
     });
   });
 
-  describe("Nueva lógica de reposición: Exclusión total de pedidos pendientes", () => {
-    it("garantiza que pedidos internos pendientes (solicitados, preparados, en tránsito) no alteren la sugerencia", () => {
+  describe("QA-049: los pedidos internos pendientes descuentan de la sugerencia", () => {
+    it("descuenta pedidos internos pendientes (solicitados, preparados, en tránsito) de la sugerencia", () => {
       // Demanda = 7 u/sem -> 20d demand = 20
       // Base stock = 15
       // stockTarget = max(20, 15) = 20
       // currentBranchStock = 5 -> available = max(0, 5) = 5
-      // suggested = max(0, 20 - 5) = 15
+      // suggested = max(0, 20 - 5 - pendientes)
       const baseline = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
@@ -233,7 +233,7 @@ describe("weekly replenishment rules", () => {
       expect(baseline.targetStock).toBe(20);
       expect(baseline.status).toBe("SUGGESTION_AVAILABLE");
 
-      // Con 3 unidades pendientes en pedido interno
+      // Con 3 unidades pendientes en pedido interno: 20 - 5 - 3 = 12
       const with3Pending = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
@@ -243,10 +243,10 @@ describe("weekly replenishment rules", () => {
         baseStock: 15,
         pendingOrderQuantity: 3,
       });
-      expect(with3Pending.suggestedQuantity).toBe(15);
+      expect(with3Pending.suggestedQuantity).toBe(12);
       expect(with3Pending.targetStock).toBe(20);
 
-      // Con 20 unidades pendientes en pedido interno (mayor al stock objetivo)
+      // Con 20 unidades pendientes en pedido interno (cubren el objetivo completo): no se sugiere nada
       const with20Pending = weeklyDecision({
         currentStock: 5,
         activeWeeks: 4,
@@ -256,24 +256,25 @@ describe("weekly replenishment rules", () => {
         baseStock: 15,
         pendingOrderQuantity: 20,
       });
-      expect(with20Pending.suggestedQuantity).toBe(15);
+      expect(with20Pending.suggestedQuantity).toBe(0);
       expect(with20Pending.targetStock).toBe(20);
+      expect(with20Pending.status).toBe("NO_SUGGESTION");
     });
 
-    it("utiliza exclusivamente el stock actual de la sucursal: suggested = max(0, stockTarget - available)", () => {
+    it("calcula suggested = max(0, stockTarget - stockActual - pendientes)", () => {
       // Sin base stock, guiado por demanda estimada
       // Demanda = 14 u/sem -> 20d demand = 40
-      // currentStock = 8 -> available = 8 -> suggested = 40 - 8 = 32
+      // currentStock = 8, pendientes = 5 -> suggested = 40 - 8 - 5 = 27
       const res = weeklyDecision({
         currentStock: 8,
         activeWeeks: 5,
         medianDemand: 14,
         maxDemand: 15,
         isDiscrete: true,
-        pendingOrderQuantity: 5, // debe ignorarse
+        pendingOrderQuantity: 5,
       });
       expect(res.targetStock).toBe(40);
-      expect(res.suggestedQuantity).toBe(32);
+      expect(res.suggestedQuantity).toBe(27);
       expect(res.status).toBe("SUGGESTION_AVAILABLE");
 
       // Si stock actual >= stockTarget, sugerencia es 0

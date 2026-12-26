@@ -27,6 +27,8 @@ export type SuggestionExplanation = {
     activeWeeks: number;
     coverageDays: number;
     planning?: PlanningWindowInfo;
+    /** unidades ya pedidas que vienen en camino (QA-049: descuentan de la sugerencia) */
+    pendingOrderQuantity?: number;
   };
 };
 
@@ -89,6 +91,7 @@ export function explainReplenishmentItem(
     | "active_weeks"
     | "weekly_average"
     | "description"
+    | "pending_order_quantity"
   >,
   planning?: PlanningWindowInfo,
 ): SuggestionExplanation {
@@ -96,6 +99,9 @@ export function explainReplenishmentItem(
   const windowMedian = item.weekly_demand_window != null ? roundDemand(item.weekly_demand_window) : null;
   const seasonal = item.seasonal_weekly != null ? roundDemand(item.seasonal_weekly) : null;
   const trend = item.trend_factor != null ? Math.round(item.trend_factor * 100) / 100 : null;
+  // QA-049: lo que ya viene en camino (pedidos confirmados, en preparación o despachados)
+  // descuenta de la sugerencia — la explicación lo menciona para que el número cierre.
+  const pendingInTransit = Math.max(0, item.pending_order_quantity ?? 0);
   const facts: SuggestionExplanation["facts"] = {
     status: item.status,
     suggestedQuantity: item.suggested_quantity,
@@ -111,6 +117,7 @@ export function explainReplenishmentItem(
     activeWeeks: item.active_weeks,
     coverageDays: COVERAGE_DAYS,
     planning,
+    pendingOrderQuantity: pendingInTransit,
   };
 
   const parts: string[] = [];
@@ -184,10 +191,15 @@ export function explainReplenishmentItem(
   }
 
   const stockTxt = fmt(item.stock_current);
+  const inTransitTxt = pendingInTransit > 0 ? ` y además vienen ${fmt(pendingInTransit)} en camino de pedidos que ya hiciste` : "";
   if (item.status === "SUGGESTION_AVAILABLE" && item.suggested_quantity !== null) {
-    parts.push(`Tenés ${stockTxt}, así que te sugiero pedir ${formatQuantityWithPackage(item.suggested_quantity, item.package_units)}.`);
+    parts.push(`Tenés ${stockTxt}${inTransitTxt}, así que te sugiero pedir ${formatQuantityWithPackage(item.suggested_quantity, item.package_units)}.`);
   } else if (item.status === "NO_SUGGESTION") {
-    parts.push(`Tenés ${stockTxt}, que alcanza y sobra, así que no sugiero pedir nada.`);
+    parts.push(
+      pendingInTransit > 0
+        ? `Tenés ${stockTxt}${inTransitTxt}: entre lo que tenés y lo que viene ya estás cubierto, así que no sugiero pedir nada.`
+        : `Tenés ${stockTxt}, que alcanza y sobra, así que no sugiero pedir nada.`,
+    );
   }
 
   if (item.stock_depot !== null && item.status === "SUGGESTION_AVAILABLE") {

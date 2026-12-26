@@ -249,34 +249,6 @@ class IsolatedOperationalFixture {
 
     if (
       statement.startsWith(
-        "SELECT id FROM orders WHERE order_type='INTERNAL_REPLENISHMENT'",
-      )
-    ) {
-      const [
-        organizationId,
-        originBranchId,
-        destinationBranchId,
-        planningDate,
-        targetSupplier,
-      ] = values as [number, number, number, string, string?];
-      const existing = this.orders.find(
-        (order) =>
-          order.organizationId === organizationId &&
-          order.orderType === "INTERNAL_REPLENISHMENT" &&
-          order.originBranchId === originBranchId &&
-          order.destinationBranchId === destinationBranchId &&
-          order.planningDate === planningDate &&
-          order.status !== "CANCELLED" &&
-          order.status !== "COMPLETED" &&
-          (targetSupplier === undefined ||
-            order.targetSupplier === null ||
-            order.targetSupplier === targetSupplier),
-      );
-      return rows(existing ? [{ id: String(existing.id) }] : []);
-    }
-
-    if (
-      statement.startsWith(
         "INSERT INTO orders (organization_id,source_id,branch_id,status,order_type",
       )
     ) {
@@ -511,7 +483,11 @@ class IsolatedOperationalFixture {
       return rows([]);
     }
 
-    if (statement.startsWith("SELECT id FROM orders WHERE idempotency_key=$1")) return rows([]);
+    if (statement.startsWith("SELECT id FROM orders WHERE idempotency_key=$1")) {
+      const [key] = values as [string];
+      const found = this.orders.find((order) => order.idempotencyKey === key);
+      return rows(found ? [{ id: String(found.id) }] : []);
+    }
     throw new Error(`Unsupported isolated test query: ${statement}`);
   }
 }
@@ -787,14 +763,20 @@ describe("isolated operational replenishment flow", () => {
     const first = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
     const duplicate = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
 
-    // El fixture no persiste la clave de idempotencia, así que la segunda
-    // confirmación cae en el control de pedido activo de la semana.
-    expect(duplicate).toEqual({ id: first.id, created: false, conflict: "EXISTING_WEEKLY_ORDER" });
+    // El reintento de la misma confirmación (mismo token) no duplica el pedido.
+    expect(duplicate).toEqual({ id: first.id, created: false });
     expect(fixture.orders).toHaveLength(1);
 
     await changeStatus(pv1Scope, first.id, "CANCELLED", PV1_ACTOR);
     expect(fixture.order(first.id).status).toBe("CANCELLED");
-    const recreated = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
+    const recreated = await confirmInternalReplenishment({
+      scope: pv1Scope,
+      depotSourceId: "depot",
+      planningDate: PLANNING_DATE,
+      items: [{ article_id: DEPOT_ARTICLE, requested_quantity: 90 }],
+      actorId: PV1_ACTOR,
+      idempotencyToken: "e2e-token-recreated",
+    });
     expect(recreated).toMatchObject({ created: true });
     expect(recreated.id).not.toBe(first.id);
     expect(fixture.orders).toHaveLength(2);
@@ -802,6 +784,32 @@ describe("isolated operational replenishment flow", () => {
     const draft = fixture.seedDraft(pv1Scope);
     await changeStatus(pv1Scope, draft.id, "CANCELLED", PV1_ACTOR);
     expect(draft.status).toBe("CANCELLED");
+  });
+
+  it("QA-051: permite un segundo pedido en la misma semana con un nuevo intento de confirmación", async () => {
+    const fixture = setupFixture();
+    const first = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
+    expect(first).toMatchObject({ created: true });
+
+    // Ante un pico inesperado de demanda, la sucursal vuelve a confirmar (nuevo token
+    // de idempotencia = nuevo intento) y el sistema crea un segundo pedido activo
+    // para la misma semana, sin cancelar ni completar el primero.
+    const second = await confirmInternalReplenishment({
+      scope: pv1Scope,
+      depotSourceId: "depot",
+      planningDate: PLANNING_DATE,
+      items: [{ article_id: DEPOT_ARTICLE, requested_quantity: 30 }],
+      actorId: PV1_ACTOR,
+      idempotencyToken: "e2e-token-segundo-pedido",
+    });
+    expect(second).toMatchObject({ created: true });
+    expect(second.id).not.toBe(first.id);
+    expect(fixture.orders).toHaveLength(2);
+    expect(fixture.order(first.id).status).toBe("CONFIRMED");
+    expect(fixture.order(Number(second.id)).status).toBe("CONFIRMED");
+    expect(
+      fixture.itemsFor(Number(second.id))[0].requestedQuantity,
+    ).toBe(30);
   });
 
   it("keeps PV1, PV2 and warehouse operational permissions isolated", () => {

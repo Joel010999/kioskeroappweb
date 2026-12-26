@@ -1,0 +1,11 @@
+-- QA-051: se permiten múltiples pedidos internos al mismo proveedor en la misma semana.
+-- Decisión de negocio confirmada por Mónica: el sistema recomienda para ~20 días, así que
+-- no debería ser frecuente, pero ante un pico inesperado de demanda la sucursal tiene que
+-- poder pedir de nuevo sin esperar a la semana siguiente.
+--
+-- Se elimina la restricción única por (organización, sucursal origen, depósito, fecha de
+-- planificación, proveedor). La protección contra duplicados accidentales queda a cargo de:
+--   1. orders_idempotency_key_unique: un reintento de la MISMA confirmación no duplica.
+--   2. QA-049: lo ya pedido descuenta de la sugerencia — re-confirmar sin cambios produce
+--      cantidades en cero, que no generan ítems.
+DROP INDEX IF EXISTS orders_internal_replenishment_period_unique;
