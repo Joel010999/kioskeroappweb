@@ -12,6 +12,7 @@ import { SQL_RUBRO_EXPRESSION } from "@/server/catalog/rubros";
 import { resolveProductPresentation } from "@/server/catalog/presentations";
 import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
 import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
+import { sqlNonMerchandiseMatch } from "@/server/catalog/non-merchandise";
 import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
 
 export const WEEKLY_REPLENISHMENT_WEEKS = 6;
@@ -162,6 +163,7 @@ function buildWeeklyReplenishmentQuery(params: {
   includeBaseStockTable: boolean;
   includeCutoffsTable: boolean;
   includeOrdersTables: boolean;
+  includeOverridesTable: boolean;
 }): string {
   const cutoffJoin = params.includeCutoffsTable
     ? `LEFT JOIN branch_product_history_cutoffs hc
@@ -194,6 +196,24 @@ function buildWeeklyReplenishmentQuery(params: {
     : `, cutoffs_cfg AS (
       SELECT NULL::integer AS article_id, NULL::date AS cutoff_date WHERE false
     )`;
+
+  // QA-052: pseudo-artículos de no-mercadería (VIRTUAL, ENVIO/S, CARGA, RECARGA como
+  // primer token de la descripción) quedan fuera de sugerencias/pedidos/reposición.
+  // article_replenishment_overrides guarda las excepciones caso por caso: true fuerza
+  // inclusión aunque la regla excluya; false fuerza exclusión aunque la regla no atrape.
+  const overrideJoin = params.includeOverridesTable
+    ? `LEFT JOIN article_replenishment_overrides ov
+         ON ov.organization_id = $2 AND ov.article_id = p.article_id`
+    : "";
+  const nonMerchandiseExclusion = params.includeOverridesTable
+    ? `AND (
+          ov.include_in_replenishment IS TRUE
+          OR (
+            ov.include_in_replenishment IS NOT FALSE
+            AND NOT ${sqlNonMerchandiseMatch("p.payload->>'Descripcion'")}
+          )
+        )`
+    : `AND NOT ${sqlNonMerchandiseMatch("p.payload->>'Descripcion'")}`;
 
   const ordersCtes = params.includeOrdersTables
     ? `, pending_orders AS (
@@ -276,7 +296,9 @@ function buildWeeklyReplenishmentQuery(params: {
         p.payload->>'Bulto' AS bulto_raw,
         COALESCE(NULLIF(btrim(p.payload->>'Estado'), ''), '1') = '1' AS is_active
       FROM products_raw p
+      ${overrideJoin}
       WHERE p.organization_id = $2 AND p.source_id = $3 AND p.branch_id = $4 AND p.is_present
+        ${nonMerchandiseExclusion}
         ${params.catalogActiveClause ?? ""}
         ${params.catalogRubroClause ?? ""}
         ${params.catalogSupplierClause ?? ""}
@@ -623,9 +645,10 @@ export async function getWeeklyReplenishment(options: {
   let includeBaseStockTable = true;
   let includeCutoffsTable = true;
   let includeOrdersTables = true;
+  let includeOverridesTable = true;
 
   let result;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       const sql = buildWeeklyReplenishmentQuery({
         filterClause,
@@ -639,6 +662,7 @@ export async function getWeeklyReplenishment(options: {
         includeBaseStockTable,
         includeCutoffsTable,
         includeOrdersTables,
+        includeOverridesTable,
       });
       result = await query<WeeklyReplenishmentSqlRow>(sql, values);
       break;
@@ -663,10 +687,17 @@ export async function getWeeklyReplenishment(options: {
         includeOrdersTables = false;
         changed = true;
       }
+      // QA-052: si la migración 024 todavía no se aplicó, la exclusión de
+      // no-mercadería sigue activa por regla pero sin excepciones manuales.
+      if (includeOverridesTable && message.includes("article_replenishment_overrides")) {
+        includeOverridesTable = false;
+        changed = true;
+      }
       if (!changed) {
         includeBaseStockTable = false;
         includeCutoffsTable = false;
         includeOrdersTables = false;
+        includeOverridesTable = false;
       }
     }
   }

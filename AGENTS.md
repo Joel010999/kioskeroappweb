@@ -12,7 +12,17 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ### Dependencias
 - `xlsx` está vendorado en `vendor/xlsx-0.20.3.tgz` (SheetJS ya no publica en npm; la 0.18.5 de npm tenía CVEs sin fix). Para actualizarla: bajar el tarball nuevo de https://cdn.sheetjs.com a `vendor/` y ajustar la ruta en package.json.
-- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción (en particular `021_replenishment_by_supplier.sql` y `022_session_revocation.sql` — esta última es obligatoria porque `getCurrentUser` lee `session_invalidated_at` en cada request).
+- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor) y `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión).
+
+### Reposición (reglas de negocio implementadas)
+- **QA-049**: los pedidos internos en tránsito (CONFIRMED, RECEIVED_BY_WAREHOUSE, IN_PREPARATION, PARTIALLY_PREPARED, PREPARED siempre; DISPATCHED/PARTIALLY_RECEIVED dentro de una ventana de 14 días como salvavidas ante recepciones nunca marcadas) descuentan de la sugerencia: `sugerido = max(0, objetivo − stock − en_camino)`. DISPATCHED descuenta solo el remanente no recibido.
+- **QA-050**: `base_stock` es piso del objetivo: `objetivo = MAX(demanda_calculada, base_stock)`. El piso se satisface con stock físico + lo que viene en camino, y manda con historia insuficiente, sin ventas o demanda irregular (si el stock no lo cubre). Tests de regresión en `qa050-base-stock-floor.test.ts`.
+- **QA-051**: se permiten múltiples pedidos al mismo proveedor en la misma semana. Protección anti-duplicados: la idempotency_key se genera al abrir el modal de confirmación (un reintento dentro del mismo modal no duplica; reabrir el modal es un intento nuevo legítimo) y la pantalla recarga la proyección tras confirmar (lo recién pedido descuenta vía QA-049).
+- **QA-052**: no-mercadería excluida de sugerencias/pedidos/reposición. Regla: el PRIMER token de la descripción normalizada ∈ {VIRTUAL, ENVIO, ENVÍO, ENVIOS, ENVÍOS, CARGA, RECARGA} (verificado contra producción: excluye exactamente ENVIOS 1202, ENVIO 2450, VIRTUAL 60028, RECARGA 30 60025 sin atrapar CARGADOR/RECARGABLE reales). Lógica en `src/server/catalog/non-merchandise.ts`. Alcance: motor de reposición (la confirmación rechaza artículos fuera de la proyección automáticamente). La importación de Excel de proveedores NO filtra — no es necesario (los archivos de proveedores no traen pseudo-artículos) pero queda como límite conocido.
+- **Excepciones QA-052** (tabla `article_replenishment_overrides`, migración 024, se administra por SQL):
+  - Forzar inclusión de un excluido: `INSERT INTO article_replenishment_overrides (organization_id, article_id, include_in_replenishment, note) VALUES (1, 60028, true, 'motivo') ON CONFLICT (organization_id, article_id) DO UPDATE SET include_in_replenishment = true, updated_at = now();`
+  - Forzar exclusión de uno no detectado: mismo insert con `false`.
+  - Quitar la excepción (vuelve a la regla automática): `DELETE FROM article_replenishment_overrides WHERE organization_id = 1 AND article_id = 60028;`
 
 ### Autenticación y autorización
 - `getAuthorizedContext` es SOLO para páginas: redirige a `/login` si la sesión es inválida. Las APIs deben usar `getCurrentUser` directamente (devuelve null → 401).
@@ -23,19 +33,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ### Verificación
 - `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run test` — usar npm.cmd (no npm) en PowerShell.
 
-## Decisiones de negocio confirmadas por Mónica (implementar)
+## Decisiones de negocio confirmadas por Mónica
 
-### QA-049 — Pedidos pendientes SÍ descuentan de la sugerencia
-Los pedidos internos en estado CONFIRMED, IN_PREPARATION o DISPATCHED (todavía no recibidos por la sucursal) deben descontarse de la cantidad sugerida de reposición — "si ya pedí 50 y vienen en camino, no me las sugieras de nuevo".
-
-### QA-050 — Stock base es piso mínimo que SIEMPRE manda
-base_stock actúa como piso: la sugerencia es MAX(demanda_calculada, base_stock). Mónica lo pidió expresamente así — un producto con stock base 10 y demanda 3 sugiere mantener 10.
-
-### QA-051 — Se permiten MÚLTIPLES pedidos al mismo proveedor en la misma semana
-Cambiar la implementación actual (hoy: uno por proveedor por semana, UNIQUE parcial). Justificación del negocio: el sistema recomienda para ~20 días así que no debería ser frecuente, pero ante un pico inesperado de demanda el sistema debe estar preparado. Implica: quitar/aflojar la restricción 409 ORDER_ALREADY_EXISTS para mismo proveedor+semana, y revisar la UI que deshabilita la confirmación.
-
-### QA-052 — Excluir no-mercadería (VIRTUAL, ENVÍOS, CARGA) CON excepciones
-Exclusión global de esos rubros de sugerencias/pedidos/reposición, PERO con mecanismo de excepción caso por caso para artículos que sí necesiten control de stock. Implementación sugerida: tabla o flag por artículo (ej. include_in_replenishment override) — definir diseño al implementar.
+QA-049, QA-050, QA-051 y QA-052 están **implementadas** — ver "Reposición (reglas de negocio implementadas)" más arriba.
 
 ### Pendiente adicional de la reunión con Lorenzo
-Demanda con dos años completos de historial: NO implementar sin backtesting previo (QA-044 relacionado).
+Demanda con dos años completos de historial: NO implementar sin backtesting previo (QA-044 relacionado). El simulador está en `scripts/backtest/`.
