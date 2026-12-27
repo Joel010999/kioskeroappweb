@@ -1,6 +1,6 @@
 # Actualizaciones — tanda de enero de 2027 (reglas de reposición de Mónica)
 
-Cambios confirmados por Mónica en la revisión de la lógica de reposición, ya implementados en la rama `desarrollo`. **Nada de esto está en producción todavía.** Estado de calidad: typecheck y lint sin errores; suite en verde (779 tests, 88 archivos).
+Cambios confirmados por Mónica y Lorenzo en la revisión de la lógica de reposición, ya implementados en la rama `desarrollo`. **Nada de esto está en producción todavía.** Estado de calidad: typecheck y lint sin errores; suite en verde (781 tests, 88 archivos).
 
 ## Lo que cambió en criollo
 
@@ -15,6 +15,9 @@ Antes el sistema bloqueaba el segundo pedido al mismo proveedor en la misma sema
 
 ### 4. VIRTUAL, ENVIOS, CARGA y RECARGA quedan fuera de la reposición
 Los pseudo-artículos de servicio (VIRTUAL, ENVIO, ENVIOS, RECARGA 30 — verificados uno por uno contra los datos reales) ya no aparecen en sugerencias ni se pueden pedir por reposición. La regla mira el **primer token** de la descripción, así que mercadería real como CARGADOR P/AUTO o ENERGIZER RECARGABLE sigue entrando normal. Si algún día un artículo de estos necesita control de stock, o aparece un pseudo-artículo nuevo que hay que excluir, se resuelve caso por caso con una tabla de excepciones administrada por SQL (sin necesidad de tocar código).
+
+### 5. Los productos estacionales miran dos años completos cuando corresponde
+La transcripción de la reunión confirmó el pedido de Lorenzo: considerar dos años completos sin perder la comparación de las últimas 6 semanas, las mismas 6 del año anterior y la temporada. Se probaron las variantes contra 210.320 casos históricos usando los 20 días reales de cobertura. Mezclar los dos años en todos los productos **empeoró** el error (31,70% a 34,56%), porque mantiene demanda artificial en productos discontinuados o fuera de temporada. La regla implementada es más precisa: cuando un producto no vendió en las últimas 6 semanas pero el año pasado sí vendía en la temporada que empieza, usa su promedio semanal neto de las últimas 104 semanas. Esa variante mejoró el error total a 31,48% y ganó tanto en enero-junio como en julio-noviembre. El bot explica explícitamente cuándo aplica esta regla.
 
 ## Migraciones pendientes para producción
 

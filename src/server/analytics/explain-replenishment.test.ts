@@ -36,6 +36,26 @@ describe("explainReplenishmentItem", () => {
     expect(text).toContain("50% menos que el año pasado");
   });
 
+  it("sin venta reciente pero con señal estacional: explica el promedio de 2 años completos", () => {
+    const { text, facts } = explainReplenishmentItem({
+      ...base,
+      weekly_demand: 4.2,
+      history_weekly_104: 4.2,
+      uses_two_year_history: true,
+    });
+    expect(text).toContain("últimos 2 años completos");
+    expect(text).toContain("4,2 por semana");
+    // no describe la demanda como la mezcla M3 normal
+    expect(text).not.toContain("la cuenta estima");
+    expect(text).not.toContain("el año pasado vendías");
+    // sigue explicando objetivo, stock y sugerencia igual
+    expect(text).toContain("20 días");
+    expect(text).toContain("Tenés 7");
+    expect(text).toContain("sugiero pedir 5");
+    expect(facts.usesTwoYearHistory).toBe(true);
+    expect(facts.historyWeekly104).toBe(4.2);
+  });
+
   it("sin datos estacionales: no inventa referencia del año pasado", () => {
     const { text, facts } = explainReplenishmentItem({ ...base, seasonal_weekly: null, trend_factor: 1 });
     expect(text).not.toContain("el año pasado vendías");

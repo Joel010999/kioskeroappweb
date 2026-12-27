@@ -29,6 +29,10 @@ export type SuggestionExplanation = {
     planning?: PlanningWindowInfo;
     /** unidades ya pedidas que vienen en camino (QA-049: descuentan de la sugerencia) */
     pendingOrderQuantity?: number;
+    /** promedio semanal de los últimos 2 años completos (respaldo cuando no hubo venta reciente) */
+    historyWeekly104?: number | null;
+    /** true cuando la demanda sale del historial de 104 semanas y no de la mezcla M3 */
+    usesTwoYearHistory?: boolean;
   };
 };
 
@@ -92,6 +96,8 @@ export function explainReplenishmentItem(
     | "weekly_average"
     | "description"
     | "pending_order_quantity"
+    | "history_weekly_104"
+    | "uses_two_year_history"
   >,
   planning?: PlanningWindowInfo,
 ): SuggestionExplanation {
@@ -102,6 +108,8 @@ export function explainReplenishmentItem(
   // QA-049: lo que ya viene en camino (pedidos confirmados, en preparación o despachados)
   // descuenta de la sugerencia — la explicación lo menciona para que el número cierre.
   const pendingInTransit = Math.max(0, item.pending_order_quantity ?? 0);
+  const usesTwoYearHistory = item.uses_two_year_history === true;
+  const historyWeekly104 = item.history_weekly_104 != null ? roundDemand(item.history_weekly_104) : null;
   const facts: SuggestionExplanation["facts"] = {
     status: item.status,
     suggestedQuantity: item.suggested_quantity,
@@ -118,6 +126,8 @@ export function explainReplenishmentItem(
     coverageDays: COVERAGE_DAYS,
     planning,
     pendingOrderQuantity: pendingInTransit,
+    historyWeekly104,
+    usesTwoYearHistory,
   };
 
   const parts: string[] = [];
@@ -159,24 +169,34 @@ export function explainReplenishmentItem(
   }
 
   // SUGGESTION_AVAILABLE o NO_SUGGESTION: explicación completa del cálculo
-  const demandParts: string[] = [];
-  demandParts.push(`la cuenta estima que vendés más o menos ${fmt(weeklyDemand)} por semana`);
+  if (usesTwoYearHistory) {
+    // la demanda salió del historial de 104 semanas, no de la mezcla M3:
+    // no describirla como promedio de mediana + estacional porque no lo es.
+    const historyTxt = historyWeekly104 !== null ? historyWeekly104 : weeklyDemand;
+    parts.push(
+      `Como no vendió en las últimas 6 semanas pero sí hay señal de esta temporada, ` +
+        `uso el promedio de los últimos 2 años completos: ${fmt(historyTxt)} por semana.`,
+    );
+  } else {
+    const demandParts: string[] = [];
+    demandParts.push(`la cuenta estima que vendés más o menos ${fmt(weeklyDemand)} por semana`);
 
-  if (seasonal !== null && trend !== null) {
-    // hay componente estacional: explicar de dónde sale
-    const seasonalRounded = roundDemand(seasonal);
-    if (trendIsRelevant(trend)) {
-      const pct = Math.round(Math.abs(trend - 1) * 100);
-      const direccion = trend > 1 ? "más" : "menos";
-      demandParts.push(
-        `en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana, pero este año venís vendiendo un ${pct}% ${direccion} que el año pasado`,
-      );
-    } else if (seasonalRounded > 0) {
-      demandParts.push(`en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana`);
+    if (seasonal !== null && trend !== null) {
+      // hay componente estacional: explicar de dónde sale
+      const seasonalRounded = roundDemand(seasonal);
+      if (trendIsRelevant(trend)) {
+        const pct = Math.round(Math.abs(trend - 1) * 100);
+        const direccion = trend > 1 ? "más" : "menos";
+        demandParts.push(
+          `en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana, pero este año venís vendiendo un ${pct}% ${direccion} que el año pasado`,
+        );
+      } else if (seasonalRounded > 0) {
+        demandParts.push(`en esta época el año pasado vendías ${fmt(seasonalRounded)} por semana`);
+      }
     }
-  }
 
-  parts.push(`Mirá: ${demandParts.join("; ")}.`);
+    parts.push(`Mirá: ${demandParts.join("; ")}.`);
+  }
 
   const target = item.target_stock;
   if (target !== null) {

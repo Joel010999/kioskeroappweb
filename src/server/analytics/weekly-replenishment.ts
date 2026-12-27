@@ -16,6 +16,7 @@ import { sqlNonMerchandiseMatch } from "@/server/catalog/non-merchandise";
 import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
 
 export const WEEKLY_REPLENISHMENT_WEEKS = 6;
+export const REPLENISHMENT_HISTORY_WEEKS = 104;
 
 export const DEPOT_BRANCH_ID = 1;
 
@@ -37,6 +38,8 @@ export type WeeklyReplenishmentItem = {
   weekly_demand_window?: number | null;
   seasonal_weekly?: number | null;
   trend_factor?: number | null;
+  history_weekly_104?: number | null;
+  uses_two_year_history?: boolean;
   weekly_average: number | null;
   weekly_max: number | null;
   weekly_min: number | null;
@@ -136,6 +139,8 @@ type WeeklyReplenishmentSqlRow = {
   weekly_demand_window: string | null;
   seasonal_weekly: string | null;
   trend_factor: string | null;
+  history_weekly_104: string | null;
+  uses_two_year_history: boolean | null;
   weekly_average: string;
   weekly_max: string;
   weekly_min: string;
@@ -264,6 +269,9 @@ function buildWeeklyReplenishmentQuery(params: {
     WITH analysis_window AS (
       SELECT date_trunc('week', $1::date)::date - interval '${WEEKLY_REPLENISHMENT_WEEKS} weeks' AS from_date,
         date_trunc('week', $1::date)::date AS to_date,
+        -- historia larga: las 104 semanas (2 años completos) anteriores a la semana de
+        -- planeación; es la ventana más antigua de todas y contiene al resto
+        (date_trunc('week', $1::date)::date - interval '${REPLENISHMENT_HISTORY_WEEKS} weeks')::date AS history_from_date,
         -- QA-026: las ventanas interanuales usan exactamente 52 semanas (364 días) hacia atrás,
         -- igual que la ventana de tendencia M3. Antes se usaba '- 1 year' calendario, que en lunes
         -- y años bisiestos queda desfasado una semana respecto del mismo día de semana del año pasado.
@@ -317,14 +325,11 @@ function buildWeeklyReplenishmentQuery(params: {
         -- fedepo es texto ISO 8601 de longitud uniforme (verificado en producción): la comparación
         -- como texto es cronológicamente equivalente. Las subconsultas escalares se evalúan una
         -- sola vez (initplan) y permiten a Postgres usar el índice btree de fedepo.
-        -- Ventanas necesarias: análisis actual, retrospectiva año pasado, tendencia (análisis - 52sem)
-        -- y estacional futura (semanas de cobertura - 52sem).
-        AND (
-          (m.fedepo >= (SELECT from_date::text FROM analysis_window) AND m.fedepo < (SELECT to_date::text FROM analysis_window))
-          OR (m.fedepo >= (SELECT yoy_from_date::text FROM analysis_window) AND m.fedepo < (SELECT yoy_to_date::text FROM analysis_window))
-          OR (m.fedepo >= (SELECT ly_recent_from_date::text FROM analysis_window) AND m.fedepo < (SELECT ly_recent_to_date::text FROM analysis_window))
-          OR (m.fedepo >= (SELECT ly_fwd_from_date::text FROM analysis_window) AND m.fedepo < (SELECT ly_fwd_to_date::text FROM analysis_window))
-        )
+        -- Rango continuo [history_from_date, to_date): las 104 semanas de historia
+        -- contienen todas las demás ventanas (análisis actual, retrospectiva año
+        -- pasado, tendencia y estacional futura están dentro de los últimos 2 años).
+        AND m.fedepo >= (SELECT history_from_date::text FROM analysis_window)
+        AND m.fedepo < (SELECT to_date::text FROM analysis_window)
         ${cutoffSalesFilter}
       GROUP BY 1, 2
     ), weeks AS (
@@ -397,6 +402,26 @@ function buildWeeklyReplenishmentQuery(params: {
       JOIN forward_cov fw ON fw.ly_week_start = s.week_start
       GROUP BY s.article_id
       HAVING SUM(s.quantity) > 0
+    ), history_sums AS (
+      -- promedio semanal de las últimas ${REPLENISHMENT_HISTORY_WEEKS} semanas (2 años completos):
+      -- respaldo para artículos sin venta reciente pero con señal estacional. Los ceros
+      -- semanales cuentan; la suma neta se pisa en 0 por si las NC superan a las ventas.
+      -- El denominador cuenta solo las semanas válidas: con corte de historia (QA-009)
+      -- se divide por las semanas desde la semana que contiene el corte, no por 104.
+      SELECT s.article_id,
+        GREATEST(
+          COALESCE(SUM(s.quantity) FILTER (WHERE s.week_start >= w.history_from_date AND s.week_start < w.to_date), 0),
+          0
+        ) / GREATEST(
+          1::numeric,
+          (w.to_date - GREATEST(
+            w.history_from_date,
+            COALESCE(date_trunc('week', cc.cutoff_date)::date, w.history_from_date)
+          ))::numeric / 7
+        ) AS history_weekly_104
+      FROM sales s CROSS JOIN analysis_window w
+      LEFT JOIN cutoffs_cfg cc ON cc.article_id = s.article_id
+      GROUP BY s.article_id, w.to_date, w.history_from_date, cc.cutoff_date
     ), metrics AS (
       SELECT
         ma.article_id,
@@ -408,21 +433,36 @@ function buildWeeklyReplenishmentQuery(params: {
         -- promedio entre la mediana retrospectiva de siempre y la previsión estacional M1
         -- (ventas del año pasado en las semanas que vienen × tendencia de este año).
         -- Sin datos del año pasado en esas semanas, se usa solo la retrospectiva.
+        -- Variante de 2 años (validada por backtest lorenzo-two-years): si no vendió nada
+        -- en las últimas 6 semanas pero sí hay señal estacional del año pasado en las
+        -- semanas que vienen, la demanda es el promedio de los últimos 2 años completos.
+        CASE
+          WHEN COALESCE(ts.cur_sum, 0) = 0
+            AND COALESCE(ss.seasonal_weekly, 0) > 0
+            AND hs.history_weekly_104 IS NOT NULL
+          THEN hs.history_weekly_104
+          ELSE (
+            GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0))
+            + COALESCE(
+                ss.seasonal_weekly * (
+                  CASE
+                    WHEN COALESCE(ts.ly_sum, 0) > 0 AND COALESCE(ts.cur_sum, 0) > 0
+                      THEN LEAST(2.0, GREATEST(0.5, ts.cur_sum / ts.ly_sum))
+                    WHEN COALESCE(ts.ly_sum, 0) > 0 AND COALESCE(ts.cur_sum, 0) = 0
+                      THEN 0.5
+                    ELSE 1
+                  END
+                ),
+                GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0))
+              )
+          ) / 2
+        END AS weekly_demand,
+        hs.history_weekly_104 AS history_weekly_104,
         (
-          GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0))
-          + COALESCE(
-              ss.seasonal_weekly * (
-                CASE
-                  WHEN COALESCE(ts.ly_sum, 0) > 0 AND COALESCE(ts.cur_sum, 0) > 0
-                    THEN LEAST(2.0, GREATEST(0.5, ts.cur_sum / ts.ly_sum))
-                  WHEN COALESCE(ts.ly_sum, 0) > 0 AND COALESCE(ts.cur_sum, 0) = 0
-                    THEN 0.5
-                  ELSE 1
-                END
-              ),
-              GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0))
-            )
-        ) / 2 AS weekly_demand,
+          COALESCE(ts.cur_sum, 0) = 0
+          AND COALESCE(ss.seasonal_weekly, 0) > 0
+          AND hs.history_weekly_104 IS NOT NULL
+        ) AS uses_two_year_history,
         -- la mediana de la ventana ganadora, sin mezclar: se usa para detectar demanda irregular
         GREATEST(ma.weekly_demand, COALESCE(ma.weekly_demand_yoy, 0)) AS weekly_demand_window,
         ss.seasonal_weekly AS seasonal_weekly,
@@ -448,6 +488,7 @@ function buildWeeklyReplenishmentQuery(params: {
       FROM metrics_agg ma
       LEFT JOIN trend_sums ts ON ts.article_id = ma.article_id
       LEFT JOIN seasonal_sums ss ON ss.article_id = ma.article_id
+      LEFT JOIN history_sums hs ON hs.article_id = ma.article_id
     ), items_base AS (
       SELECT
         p.article_id,
@@ -464,6 +505,8 @@ function buildWeeklyReplenishmentQuery(params: {
         COALESCE(m.weekly_demand_window, 0) AS weekly_demand_window,
         m.seasonal_weekly AS seasonal_weekly,
         m.trend_factor AS trend_factor,
+        m.history_weekly_104 AS history_weekly_104,
+        COALESCE(m.uses_two_year_history, false) AS uses_two_year_history,
         COALESCE(m.weekly_average, 0) AS weekly_average,
         COALESCE(m.weekly_max, 0) AS weekly_max,
         COALESCE(m.weekly_min, 0) AS weekly_min,
@@ -519,6 +562,7 @@ function buildWeeklyReplenishmentQuery(params: {
     ), items AS (
       SELECT article_id, description, supplier_code, classification_code, rubro, unit_measure, bulto_raw, is_active,
         stock_current, depot_stock, weekly_demand, weekly_demand_window, seasonal_weekly, trend_factor,
+        history_weekly_104, uses_two_year_history,
         effective_target AS target_stock_calc,
         weekly_average, weekly_max, weekly_min, active_weeks, base_stock,
         pending_order_quantity, depot_committed_quantity, history_cutoff_date,
@@ -553,6 +597,7 @@ function buildWeeklyReplenishmentQuery(params: {
     SELECT *, COUNT(*) OVER() AS total_rows FROM (
       SELECT article_id, description, supplier_code, classification_code, rubro, unit_measure, bulto_raw, is_active,
         stock_current, depot_stock, weekly_demand, weekly_demand_window, seasonal_weekly, trend_factor, weekly_average, weekly_max, weekly_min,
+        history_weekly_104, uses_two_year_history,
         active_weeks, base_stock, pending_order_quantity, depot_committed_quantity, history_cutoff_date,
         supply_mode, status,
         CASE WHEN status IN ('NEGATIVE_STOCK', 'INSUFFICIENT_HISTORY', 'IRREGULAR_DEMAND') THEN NULL
@@ -789,6 +834,8 @@ export async function getWeeklyReplenishment(options: {
         weekly_demand_window: numberOrNull(row.weekly_demand_window),
         seasonal_weekly: numberOrNull(row.seasonal_weekly),
         trend_factor: numberOrNull(row.trend_factor),
+        history_weekly_104: numberOrNull(row.history_weekly_104),
+        uses_two_year_history: row.uses_two_year_history === true,
         weekly_average: Number(row.weekly_average),
         weekly_max: Number(row.weekly_max),
         weekly_min: Number(row.weekly_min),
