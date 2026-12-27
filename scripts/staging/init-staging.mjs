@@ -184,15 +184,13 @@ async function runSeed(client, env) {
         [u.name, u.email, STAGING_ORG_ID, passwordHash]
       );
       const userId = userRes.rows[0].id;
-      for (const role of u.roles) {
-        await client.query(
-          `INSERT INTO memberships (user_id, organization_id, branch_id, role, active)
-           VALUES ($1, $2, $3, $4, true)
-           ON CONFLICT (user_id, organization_id, branch_id, role) DO UPDATE
-           SET active = true, updated_at = now()`,
-          [userId, STAGING_ORG_ID, u.branchId, role]
-        );
-      }
+      await client.query(
+        `INSERT INTO memberships (user_id, organization_id, branch_id, role, active)
+         VALUES ($1, $2, $3, $4, true)
+         ON CONFLICT (user_id, organization_id, branch_id, role) DO UPDATE
+         SET active = true, updated_at = now()`,
+        [userId, STAGING_ORG_ID, u.branchId, u.role]
+      );
     }
 
     // 4. Upsert synthetic products_raw + stock_levels_raw across branches 1, 2, 3
@@ -581,11 +579,9 @@ async function runVerify(client) {
       (SELECT base_stock::float FROM branch_product_base_stock WHERE organization_id = $1 AND branch_id = 2 AND article_id = 1034) AS base_stock_1034,
       (SELECT COUNT(*)::int FROM memberships m JOIN users u ON u.id = m.user_id
         WHERE u.email = 'deposito@gmail.com' AND m.organization_id = $1 AND m.role = 'WAREHOUSE_OPERATOR' AND m.active = true) AS depot_warehouse_memberships,
-      (SELECT COUNT(*)::int FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE u.email = 'deposito@gmail.com' AND m.organization_id = $1 AND m.role = 'ADMIN' AND m.active = true) AS depot_admin_memberships,
-      (SELECT COUNT(*)::int FROM memberships m JOIN users u ON u.id = m.user_id
-        WHERE m.organization_id = $1 AND m.role = 'ADMIN' AND m.active = true
-          AND u.email = ANY(ARRAY['centro@gmail.com','jardin@gmail.com','deposito@gmail.com'])) AS qa_admin_memberships
+      (SELECT COUNT(*)::int FROM memberships m WHERE m.organization_id = $1 AND m.role = 'ADMIN') AS admin_memberships,
+      (SELECT pg_get_constraintdef(oid) FROM pg_constraint
+        WHERE conname = 'memberships_role_check' AND conrelid = 'memberships'::regclass) AS role_check_def
   `, [STAGING_ORG_ID]);
 
   const c = counts.rows[0];
@@ -622,15 +618,16 @@ async function runVerify(client) {
   if (c.base_stock_1034 !== 10) {
     throw new Error(`Expected base_stock=10 for art. 1034 in Centro (QA-050 floor), got ${c.base_stock_1034}`);
   }
-  // Rol ADMIN real: el usuario Depósito conserva WAREHOUSE_OPERATOR y además ADMIN;
-  // es el único administrador entre los usuarios QA.
-  if (c.depot_warehouse_memberships !== 1 || c.depot_admin_memberships !== 1) {
-    throw new Error(
-      `Expected depot QA user to hold both WAREHOUSE_OPERATOR and ADMIN roles, got warehouse=${c.depot_warehouse_memberships}, admin=${c.depot_admin_memberships}`
-    );
+  // Modelo por local (migración 026): no existe rol ADMIN — cero membresías ADMIN y
+  // el CHECK solo admite PV_OPERATOR y WAREHOUSE_OPERATOR.
+  if (c.depot_warehouse_memberships !== 1) {
+    throw new Error(`Expected depot QA user to hold WAREHOUSE_OPERATOR role, got ${c.depot_warehouse_memberships}`);
   }
-  if (c.qa_admin_memberships !== 1) {
-    throw new Error(`Expected exactly 1 active ADMIN membership among QA users, got ${c.qa_admin_memberships}`);
+  if (c.admin_memberships !== 0) {
+    throw new Error(`Expected 0 ADMIN memberships (role does not exist), got ${c.admin_memberships}`);
+  }
+  if (!c.role_check_def || c.role_check_def.includes("ADMIN") || !c.role_check_def.includes("PV_OPERATOR") || !c.role_check_def.includes("WAREHOUSE_OPERATOR")) {
+    throw new Error(`Expected memberships_role_check to allow only PV_OPERATOR and WAREHOUSE_OPERATOR, got '${c.role_check_def}'`);
   }
 
   console.log("      VERIFICACION OK: Entorno de staging sintético consistente, aislado y listo para pruebas.");
@@ -674,4 +671,3 @@ main().catch((error) => {
   console.error("STAGING INIT ERROR:", error?.message ?? error);
   process.exit(1);
 });
-

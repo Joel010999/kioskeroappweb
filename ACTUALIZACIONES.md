@@ -4,7 +4,7 @@ Cambios de seguridad implementados en la rama `desarrollo`. **No están desplega
 
 - **CSRF centralizado**: el proxy de Next valida el `Origin` en todo request mutante a `/api/*`; origen externo, ausente o malformado responde `403 CSRF_VALIDATION_FAILED`. Sin excepciones — login y logout incluidos.
 - **Organización explícita del bot**: `DASHBOARD_ORGANIZATION_ID` es obligatorio en web y worker (entero positivo, sin fallback a `1`); el daemon aborta el arranque si falta o es inválido. Además, `resolveScope` ya no tolera un source ausente: una configuración rota falla en vez de quedar escondida.
-- **Rol ADMIN real**: migración `025_platform_admin_role.sql` agrega `ADMIN` al CHECK de `memberships` y crea membresías ADMIN para los operarios de depósito activos (sin lockout, revocables por separado). `canAdministerPlatform` ahora exige `ADMIN`; `WAREHOUSE_OPERATOR` solo ya no alcanza. El endpoint de pairing de WhatsApp sigue protegido igual, ahora por el rol real.
+- **Modelo de permisos por local, sin rol ADMIN**: cada cuenta maneja únicamente su local (Centro/Jardín/Depósito); confirmado por el usuario — no existe ni debe existir rol global. La migración `025` (ADMIN transitoria) queda como historia ya aplicada, y `026_remove_platform_admin_role.sql` elimina las membresías `ADMIN` y restaura el CHECK a solo `PV_OPERATOR`/`WAREHOUSE_OPERATOR`. Resultado final: el endpoint `/api/admin/whatsapp/pairing` se eliminó (responde 404) — ningún usuario de la app ve código ni estado de vinculación; vincular/recuperar el bot queda solo en infraestructura (Railway).
 
 # Actualizaciones — tanda de enero de 2027 (reglas de reposición de Mónica)
 

@@ -1,7 +1,7 @@
 /**
  * End-to-end live HTTP validation suite against the real Railway staging deployment.
  * Validates authentication, RBAC cross-branch isolation, Base Stock CRUD,
- * Weekly Replenishment formula, History Cutoffs, and WhatsApp unlinked status.
+ * Weekly Replenishment formula, History Cutoffs, and WhatsApp pairing route absence.
  */
 
 const BASE_URL = process.env.STAGING_APP_URL || "https://kioskeroapp-staging-staging.up.railway.app";
@@ -360,16 +360,14 @@ async function runLiveTests() {
     );
   }
 
-  // 10. WhatsApp Bot status check via admin endpoint.
-  // QA-003: el endpoint exige canAdministerPlatform, hoy el rol de Depósito
-  // (WAREHOUSE_OPERATOR) — un operario PV recibe 403 correctamente.
-  if (cookieDeposito) {
-    const res = await request("/api/admin/whatsapp/pairing", { headers: authHeaders(cookieDeposito) });
-    const isUnlinked = res.status === 200 && res.data?.status === "unlinked";
+  // 10. El endpoint de pairing de WhatsApp no existe en la web: la vinculación del bot
+  // es exclusivamente de infraestructura (Railway). Debe responder 404 sin sesión.
+  {
+    const res = await request("/api/admin/whatsapp/pairing");
     record(
-      "10. WhatsApp en staging: usuario autorizado de Depósito confirma 'unlinked' en /api/admin/whatsapp/pairing (0 credenciales reales)",
-      isUnlinked,
-      `status='${res.data?.status}'`
+      "10. WhatsApp en staging: /api/admin/whatsapp/pairing no existe (404)",
+      res.status === 404,
+      `status=${res.status}`
     );
   }
 

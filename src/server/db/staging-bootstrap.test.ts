@@ -31,12 +31,12 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     }
   });
 
-  it("migrations 001..025 are strictly contiguous, numbered sequentially, and free of duplicates", async () => {
+  it("migrations 001..026 are strictly contiguous, numbered sequentially, and free of duplicates", async () => {
     const files = (await readdir(join(rootDir, "migrations")))
       .filter((f) => f.endsWith(".sql"))
       .sort((a, b) => a.localeCompare(b, "en"));
 
-    expect(files.length).toBeGreaterThanOrEqual(25);
+    expect(files.length).toBeGreaterThanOrEqual(26);
 
     files.forEach((file, index) => {
       const expectedPrefix = String(index + 1).padStart(3, "0") + "_";
@@ -91,13 +91,13 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     expect(products.length).toBeGreaterThanOrEqual(28);
     expect(STAGING_USERS.map((u: { branchId: number }) => u.branchId).sort()).toEqual([1, 2, 3]);
 
-    // Rol ADMIN real (migración 025): solo Depósito acumula WAREHOUSE_OPERATOR + ADMIN;
-    // Centro y Jardín siguen siendo PV puros. Sigue habiendo exactamente 3 usuarios QA.
+    // Modelo por local (migración 026 corrige la transitoria 025): cada usuario QA
+    // tiene un único rol de su local; no existe rol ADMIN. Sigue habiendo 3 usuarios.
     expect(STAGING_USERS).toHaveLength(3);
-    const rolesByBranch = new Map(STAGING_USERS.map((u: { branchId: number; roles: string[] }) => [u.branchId, u.roles]));
-    expect(rolesByBranch.get(2)).toEqual(["PV_OPERATOR"]);
-    expect(rolesByBranch.get(3)).toEqual(["PV_OPERATOR"]);
-    expect(rolesByBranch.get(1)).toEqual(["WAREHOUSE_OPERATOR", "ADMIN"]);
+    const rolesByBranch = new Map(STAGING_USERS.map((u: { branchId: number; role: string }) => [u.branchId, u.role]));
+    expect(rolesByBranch.get(2)).toBe("PV_OPERATOR");
+    expect(rolesByBranch.get(3)).toBe("PV_OPERATOR");
+    expect(rolesByBranch.get(1)).toBe("WAREHOUSE_OPERATOR");
 
     // 1002 active 50350 product has zero sales movements
     const p1002 = products.find((p: { articleId: number }) => p.articleId === 1002);
@@ -233,18 +233,24 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     expect(initSrc).toContain('.endsWith(".sql")');
   });
 
-  it("init-staging seeds one membership per declared role and verifies the ADMIN fixture", async () => {
+  it("init-staging seeds one membership per user role and verifies zero ADMIN memberships", async () => {
     const initSrc = await readFile(join(rootDir, "scripts/staging/init-staging.mjs"), "utf8");
 
-    expect(initSrc).toContain("for (const role of u.roles)");
-    expect(initSrc).not.toContain("u.role]");
+    expect(initSrc).not.toContain("u.roles");
+    expect(initSrc).toContain("u.branchId, u.role]");
     expect(initSrc).toContain("depot_warehouse_memberships");
-    expect(initSrc).toContain("depot_admin_memberships");
-    expect(initSrc).toContain("qa_admin_memberships");
-    expect(initSrc).toContain("m.role = 'ADMIN'");
+    expect(initSrc).toContain("admin_memberships !== 0");
+    expect(initSrc).toContain("memberships_role_check");
   });
 
-  it("verify-live tolerates extra pending orders (QA-049 total) and uses the Depot cookie for the admin pairing endpoint", async () => {
+  it("migration 026 removes ADMIN memberships and restores the per-branch role CHECK", async () => {
+    const migration = await readFile(join(rootDir, "migrations/026_remove_platform_admin_role.sql"), "utf8");
+
+    expect(migration).toContain("DELETE FROM memberships WHERE role = 'ADMIN'");
+    expect(migration).toContain("CHECK (role IN ('PV_OPERATOR','WAREHOUSE_OPERATOR'))");
+  });
+
+  it("verify-live tolerates extra pending orders (QA-049 total) and asserts the pairing route is gone", async () => {
     const verifySrc = await readFile(join(rootDir, "scripts/staging/verify-live-staging.mjs"), "utf8");
 
     // QA-049: piso de 5 (fixture) tolerando pedidos extra de smoke tests, y la
@@ -253,10 +259,11 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     expect(verifySrc).toContain("- art1007.pending_order_quantity");
     expect(verifySrc).not.toContain("pending_order_quantity === 5");
 
-    // QA-003: el endpoint de pairing exige membresía ADMIN; la suite lo consulta con
-    // la sesión de Depósito (WAREHOUSE_OPERATOR + ADMIN), no con el operario PV
-    expect(verifySrc).toContain("authHeaders(cookieDeposito)");
-    expect(verifySrc).not.toContain('request("/api/admin/whatsapp/pairing", { headers: authHeaders(cookieCentro) })');
+    // QA-003: la URL de pairing ya no existe — la suite verifica el 404 sin sesión
+    expect(verifySrc).toContain('request("/api/admin/whatsapp/pairing")');
+    expect(verifySrc).toContain("res.status === 404");
+    expect(verifySrc).not.toContain("authHeaders(cookieDeposito)");
+    expect(verifySrc).not.toContain('"unlinked"');
   });
 
   it("verify-live sends a same-origin Origin on unsafe methods and probes an evil Origin (CSRF)", async () => {
