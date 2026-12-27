@@ -285,6 +285,34 @@ export function resolvePeriodFromText(
 }
 
 /**
+ * Construye el período para un tipo ya interpretado (p. ej. por el fallback de IA),
+ * reutilizando exactamente la misma lógica que resolvePeriodFromText. QA-014: sin esto,
+ * el fallback de IA descartaba el período pedido y las consultas salían con el default
+ * del mes corriente ("ayer" respondía como "este mes").
+ */
+export function buildPeriodForType(
+  periodType: "today" | "yesterday" | "this_week" | "this_month" | "last_month",
+  referenceDate: Date = argentinaReferenceDate()
+): { period: Period; periodType: ParsedSlots["periodType"]; label: string } {
+  const keyword =
+    periodType === "today"
+      ? "hoy"
+      : periodType === "yesterday"
+        ? "ayer"
+        : periodType === "this_week"
+          ? "esta semana"
+          : periodType === "last_month"
+            ? "mes pasado"
+            : "este mes";
+  const resolved = resolvePeriodFromText(keyword, referenceDate);
+  return {
+    period: resolved.period!,
+    periodType,
+    label: resolved.label ?? periodType,
+  };
+}
+
+/**
  * Extracts branch target from text, respecting explicit negations (e.g. "no el de Centro")
  * and tolerant to common typos (e.g. "cetro", "jardi", "depo").
  */

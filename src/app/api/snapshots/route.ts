@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
 import { getAuthorizedScope } from "@/server/auth/scope";
+import { canManageDepotStock } from "@/server/auth/policies";
+import { ForbiddenError } from "@/server/auth/errors";
+import { DEPOT_BRANCH_ID } from "@/server/analytics/weekly-replenishment";
 import { parseDepotStockExcel } from "@/server/workspaces/excel";
 import { apiResponse } from "@/app/api/dashboard/_shared";
 import { withTransaction, query } from "@/server/db/client";
@@ -7,10 +10,13 @@ import { withTransaction, query } from "@/server/db/client";
 export async function POST(request: NextRequest) {
   return apiResponse(async () => {
     const { context, scope } = await getAuthorizedScope(new URLSearchParams());
-    
-    // Solo DEPÓSITO o ADMIN pueden subir stock.
-    // Asumimos validación por rol aquí. Si es un PV regular, rechazar.
-    // (A implementar chequeo específico de permisos de usuario si corresponde).
+
+    // QA-002: control de rol efectivo — solo el operador del depósito puede cargar
+    // su stock. Antes cualquier usuario autenticado (incluido un PV de sucursal)
+    // podía sobrescribir el snapshot del depósito.
+    if (!canManageDepotStock(context, DEPOT_BRANCH_ID)) {
+      throw new ForbiddenError("Solo el operario del depósito puede cargar el stock del depósito.");
+    }
 
     const formData = await request.formData();
     const file = formData.get("file") as File;

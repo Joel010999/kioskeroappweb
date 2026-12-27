@@ -684,12 +684,6 @@ export function ExcelImportModal({
                           ⚠️ Duplicado
                         </span>
                       );
-                    } else if (item.status === "WARNING_DIRECT_SUPPLIER") {
-                      statusBadge = (
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.2rem 0.5rem", borderRadius: "4px", background: "#fef3c7", color: "#92400e", fontSize: "0.75rem", fontWeight: 600 }} title={item.message}>
-                          ⚠️ Prov. Directo
-                        </span>
-                      );
                     } else if (item.status === "WARNING_INCOMPATIBLE_SUPPLIER" || item.supplierMismatch) {
                       statusBadge = (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", padding: "0.2rem 0.5rem", borderRadius: "4px", background: "#fee2e2", color: "#991b1b", fontSize: "0.75rem", fontWeight: 600 }} title={item.message}>

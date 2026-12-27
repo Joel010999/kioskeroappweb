@@ -142,18 +142,24 @@ describe("confirmInternalReplenishment – idempotency token", () => {
     expect(result).toEqual({ id: 102, created: true });
   });
 
-  // ⑤⑥⑦⑧ Active orders block a second request
+  // ⑤⑥⑦⑧ QA-051: los pedidos activos ya no bloquean — se permiten múltiples pedidos
+  // al mismo proveedor en la misma semana (picos inesperados de demanda)
   it.each([
     ["DRAFT", "200"],
     ["CONFIRMED", "201"],
     ["IN_PREPARATION", "202"],
     ["DISPATCHED", "203"],
   ])(
-    "blocks when an active %s order exists",
+    "QA-051: crea un nuevo pedido aunque exista uno activo en estado %s",
     async (_status, id) => {
-      setupQuery({ activeHit: id });
+      setupQuery({ activeHit: id, insertedId: "500" });
       const result = await confirmInternalReplenishment(baseInput);
-      expect(result).toEqual({ id: Number(id), created: false, conflict: "EXISTING_WEEKLY_ORDER" });
+      expect(result).toEqual({ id: 500, created: true });
+
+      const inserts = mockQuery.mock.calls.filter(
+        (call: any[]) => call[0].includes("INSERT INTO orders"),
+      );
+      expect(inserts).toHaveLength(1);
     },
   );
 
@@ -225,7 +231,20 @@ describe("confirmInternalReplenishment – idempotency token", () => {
     );
     expect(insertCall).toBeDefined();
     const params = insertCall![1] as unknown[];
-    expect(params).toContain("internal-replenishment:my-unique-uuid");
+    expect(params).toContain(
+      "internal-replenishment:1:2:2026-09-27:GENERAL:my-unique-uuid",
+    );
+  });
+
+  it("takes a weekly advisory lock scoped by org, branch, depot and planning date", async () => {
+    setupQuery({ insertedId: "401" });
+    await confirmInternalReplenishment(baseInput);
+
+    const lockCall = mockQuery.mock.calls.find((call: any[]) =>
+      call[0].includes("pg_advisory_xact_lock"),
+    );
+    expect(lockCall).toBeDefined();
+    expect(lockCall![1]).toEqual(["internal-replenishment:1:2:1:2026-09-27"]);
   });
 
   // Race condition fix test
@@ -321,6 +340,114 @@ describe("confirmInternalReplenishment – idempotency token", () => {
         (call: any[]) => call[0].includes("INSERT INTO orders"),
       );
       expect(insertCall![1]).toContain("Solicitud semanal PV a depósito - Pedido General");
+      expect(insertCall![1][8]).toBeNull();
+    });
+  });
+
+  describe("supplier-scoped weekly orders", () => {
+    // QA-051: ya no existe control de pedido activo por semana — el sistema permite
+    // múltiples pedidos al mismo proveedor en la misma semana. La única deduplicación
+    // es la idempotency_key del intento de confirmación.
+    function setupSupplierInsert(insertedId = "301") {
+      mockQuery.mockImplementation((sql: string) => {
+        if (sql.includes("branch_product_supply_rules"))
+          return Promise.resolve({
+            rows: [{ article_id: 100, supply_mode: "DEPOT" }],
+          });
+        if (sql.includes("idempotency_key=$1"))
+          return Promise.resolve({ rows: [] });
+        if (sql.includes("INSERT INTO orders"))
+          return Promise.resolve({ rows: [{ id: insertedId }] });
+        return Promise.resolve({ rows: [] });
+      });
+    }
+
+    const activeLookupCall = () =>
+      mockQuery.mock.calls.find(
+        (call: any[]) =>
+          call[0].includes("order_type='INTERNAL_REPLENISHMENT'") &&
+          !call[0].includes("INSERT"),
+      );
+
+    it("no emite ninguna consulta de control de pedido activo (QA-051)", async () => {
+      setupSupplierInsert("301");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "600207" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "600207",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({ id: 301, created: true });
+      // La implementación ya no consulta pedidos activos de la semana:
+      // la unicidad por semana/proveedor se eliminó por decisión de negocio.
+      expect(activeLookupCall()).toBeUndefined();
+    });
+
+    it("QA-051: crea un segundo pedido aunque el mismo proveedor ya tenga uno activo en la semana", async () => {
+      // El primer pedido quedó registrado con otra idempotency_key; un nuevo intento
+      // de confirmación (nuevo token) crea un segundo pedido para el mismo proveedor
+      // y la misma semana — la regla de negocio ante picos inesperados de demanda.
+      setupSupplierInsert("305");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "50350" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "50350",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({ id: 305, created: true });
+      expect(result).not.toHaveProperty("conflict");
+
+      const inserts = mockQuery.mock.calls.filter((call: any[]) =>
+        call[0].includes("INSERT INTO orders"),
+      );
+      expect(inserts).toHaveLength(1);
+    });
+
+    it("QA-051: un pedido GENERAL también se puede crear aunque ya existan pedidos activos", async () => {
+      setupSupplierInsert("306");
+      const result = await confirmInternalReplenishment(baseInput);
+      expect(result).toEqual({ id: 306, created: true });
+      expect(result).not.toHaveProperty("conflict");
+    });
+
+    it("persists target_supplier and scopes the idempotency key by supplier", async () => {
+      setupSupplierInsert("302");
+      mockGetWeeklyReplenishment.mockResolvedValueOnce({
+        items: [
+          { ...projectionItem, article_id: 100, supplier_code: "600207" },
+        ],
+      });
+
+      const result = await confirmInternalReplenishment({
+        ...baseInput,
+        targetSupplier: "600207",
+        items: [{ article_id: 100, requested_quantity: 5 }],
+      });
+
+      expect(result).toEqual({ id: 302, created: true });
+
+      const insertCall = mockQuery.mock.calls.find((call: any[]) =>
+        call[0].includes("INSERT INTO orders"),
+      );
+      expect(insertCall).toBeDefined();
+      expect(insertCall![0]).toContain("target_supplier");
+      const params = insertCall![1] as unknown[];
+      expect(params[8]).toBe("600207");
+      expect(params).toContain(
+        "internal-replenishment:1:2:2026-09-27:600207:tok-aaa-bbb",
+      );
     });
   });
 });

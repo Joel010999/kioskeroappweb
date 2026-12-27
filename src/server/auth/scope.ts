@@ -1,10 +1,23 @@
 import type { Scope } from "@/server/analytics/types";
+import { redirect } from "next/navigation";
 import { getCurrentUser, type AuthorizationContext } from "./context";
-import { ForbiddenError } from "./errors";
+import { ForbiddenError, UnauthenticatedError } from "./errors";
 import { canAccessBranch } from "./policies";
 import { getSourceForBranch } from "./sources";
 
-export async function getAuthorizedContext() { return getCurrentUser(); }
+/**
+ * QA-019: las páginas (server components) entran por acá exclusivamente — las APIs usan
+ * getAuthorizedScope, que sigue devolviendo 401. Una cookie vencida o inválida redirige
+ * a /login en vez de explotar como HTTP 500 en el render de la página.
+ */
+export async function getAuthorizedContext() {
+  try {
+    return await getCurrentUser();
+  } catch (cause) {
+    if (cause instanceof UnauthenticatedError) redirect("/login");
+    throw cause;
+  }
+}
 
 export async function getAuthorizedScope(params: Pick<URLSearchParams, "get">): Promise<{ context: AuthorizationContext; scope: Scope }> {
   const context = await getCurrentUser();

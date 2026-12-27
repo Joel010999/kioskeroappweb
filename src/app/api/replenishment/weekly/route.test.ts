@@ -163,6 +163,37 @@ describe("GET /api/replenishment/weekly", () => {
     );
   });
 
+  it("complete=true loads the whole dataset with a single unbounded read", async () => {
+    const response = await GET(
+      new Request(
+        "http://localhost/api/replenishment/weekly?branch_id=2&planning_date=2026-09-12&complete=true",
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(getWeeklyReplenishment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        limit: 10_000,
+        offset: 0,
+      }),
+    );
+
+    const data = await response.json();
+    expect(data.page).toBe(1);
+    expect(data.page_size).toBe(10_000);
+  });
+
+  it("still rejects page_size above 100 in normal mode", async () => {
+    const response = await GET(
+      new Request(
+        "http://localhost/api/replenishment/weekly?branch_id=2&planning_date=2026-09-12&page_size=101",
+      ),
+    );
+
+    expect(response.status).toBe(400);
+    expect(getWeeklyReplenishment).not.toHaveBeenCalled();
+  });
+
   it("supports INACTIVE filter and include_inactive flag", async () => {
     getWeeklyReplenishment.mockResolvedValue({ items: [], total: 0 });
     const response = await GET(

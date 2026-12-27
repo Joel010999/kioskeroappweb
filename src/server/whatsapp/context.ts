@@ -128,7 +128,9 @@ export type PaginatedListKind =
   | "STOCK_PRODUCT"
   | "SUPPLIER_PRODUCTS"
   | "INVENTORY_REPORT"
-  | "REPLENISHMENT";
+  | "REPLENISHMENT"
+  | "STOCK_LOW"
+  | "DEPOSIT_AVAILABILITY";
 
 export type PaginatedListState = {
   kind: PaginatedListKind;

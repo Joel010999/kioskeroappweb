@@ -1,3 +1,30 @@
+# Actualizaciones — tanda de enero de 2027 (reglas de reposición de Mónica)
+
+Cambios confirmados por Mónica y Lorenzo en la revisión de la lógica de reposición, ya implementados en la rama `desarrollo`. **Nada de esto está en producción todavía.** Estado de calidad: typecheck y lint sin errores; suite en verde (781 tests, 88 archivos).
+
+## Lo que cambió en criollo
+
+### 1. Lo que ya pediste no se vuelve a sugerir
+Si la semana ya tiene un pedido en camino (confirmado, en preparación o despachado), esas unidades **descuentan** de la sugerencia. Ejemplo: el sistema quiere llegar a 128, tenés 3 en góndola y ya pediste 50 que están en preparación — la sugerencia es 75, no 125. Antes los pedidos en camino no contaban y el sistema sugería de nuevo lo mismo. Si el pedido despachado ya se recibió parcialmente, solo descuenta el remanente que falta recibir.
+
+### 2. El stock base manda siempre
+El stock base funciona como **piso**: la sugerencia apunta a MAX(demanda calculada, stock base). Si un producto tiene stock base 10 y la demanda dice 3, el sistema sugiere mantener 10. Esto ya funcionaba así y quedó verificado con tests de regresión.
+
+### 3. Se puede pedir al mismo proveedor más de una vez por semana
+Antes el sistema bloqueaba el segundo pedido al mismo proveedor en la misma semana. Ahora se permite: ante un pico inesperado de demanda no hay que esperar a la semana siguiente. Protecciones contra duplicados accidentales: reintentar la misma confirmación no duplica el pedido, y la pantalla se recarga después de confirmar — lo recién pedido descuenta de la sugerencia (punto 1), así que re-confirmar sin cambios produce cantidades en cero.
+
+### 4. VIRTUAL, ENVIOS, CARGA y RECARGA quedan fuera de la reposición
+Los pseudo-artículos de servicio (VIRTUAL, ENVIO, ENVIOS, RECARGA 30 — verificados uno por uno contra los datos reales) ya no aparecen en sugerencias ni se pueden pedir por reposición. La regla mira el **primer token** de la descripción, así que mercadería real como CARGADOR P/AUTO o ENERGIZER RECARGABLE sigue entrando normal. Si algún día un artículo de estos necesita control de stock, o aparece un pseudo-artículo nuevo que hay que excluir, se resuelve caso por caso con una tabla de excepciones administrada por SQL (sin necesidad de tocar código).
+
+### 5. Los productos estacionales miran dos años completos cuando corresponde
+La transcripción de la reunión confirmó el pedido de Lorenzo: considerar dos años completos sin perder la comparación de las últimas 6 semanas, las mismas 6 del año anterior y la temporada. Se probaron las variantes contra 210.320 casos históricos usando los 20 días reales de cobertura. Mezclar los dos años en todos los productos **empeoró** el error (31,70% a 34,56%), porque mantiene demanda artificial en productos discontinuados o fuera de temporada. La regla implementada es más precisa: cuando un producto no vendió en las últimas 6 semanas pero el año pasado sí vendía en la temporada que empieza, usa su promedio semanal neto de las últimas 104 semanas. Esa variante mejoró el error total a 31,48% y ganó tanto en enero-junio como en julio-noviembre. El bot explica explícitamente cuándo aplica esta regla.
+
+## Migraciones pendientes para producción
+
+Antes del deploy hay que aplicar en producción, en orden: `021`, `022` (obligatoria para login), `023` (permite múltiples pedidos por semana) y `024` (excepciones de no-mercadería). El sistema funciona aunque 024 todavía no esté aplicada: la exclusión automática sigue activa, solo sin excepciones manuales.
+
+---
+
 # Actualizaciones — semana del 14 al 19 de diciembre de 2026
 
 Resumen de todo lo que cambió en el sistema esta semana, con foco en los **cambios de lógica** (los que modifican números o comportamiento) para que se puedan revisar y probar.

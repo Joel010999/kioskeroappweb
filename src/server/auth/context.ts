@@ -6,7 +6,7 @@ import { UnauthenticatedError } from "./errors";
 export const AUTH_SESSION_COOKIE = "quiosquero_session";
 export type AuthorizationMembership = { branchId: number; role: "PV_OPERATOR" | "WAREHOUSE_OPERATOR"; active: boolean };
 export type AuthorizationContext = { userId: number; organizationId: number; userActive: boolean; memberships: AuthorizationMembership[] };
-type SessionPayload = { userId: number; organizationId: number; expiresAt: number };
+type SessionPayload = { userId: number; organizationId: number; expiresAt: number; iat?: number };
 
 function encode(payload: SessionPayload) { return Buffer.from(JSON.stringify(payload)).toString("base64url"); }
 function sign(encoded: string, secret: string) { return createHmac("sha256", secret).update(encoded).digest("base64url"); }
@@ -20,7 +20,8 @@ export function createDevelopmentSessionToken(
   secret: string,
   expiresAt = Date.now() + SESSION_DURATION_MS
 ) {
-  const encoded = encode({ userId, organizationId, expiresAt });
+  // QA-017: iat permite revocar tokens emitidos antes de un cierre de sesión.
+  const encoded = encode({ userId, organizationId, expiresAt, iat: Date.now() });
   return `${encoded}.${sign(encoded, secret)}`;
 }
 
@@ -52,8 +53,16 @@ export async function getCurrentUser(): Promise<AuthorizationContext> {
   const token = (await cookies()).get(AUTH_SESSION_COOKIE)?.value;
   if (!token) throw new UnauthenticatedError();
   const session = parseSession(token, secret);
-  const user = await query<{ id: string }>("SELECT id FROM users WHERE id=$1 AND active=true", [session.userId]);
+  const user = await query<{ id: string; session_invalidated_at: string | null }>("SELECT id, session_invalidated_at FROM users WHERE id=$1 AND active=true", [session.userId]);
   if (!user.rows[0]) throw new UnauthenticatedError("User is inactive or unavailable.");
+  // QA-017: tokens emitidos antes del último cierre de sesión quedan revocados.
+  // Los tokens anteriores a este mecanismo no traen iat: se tratan como emitidos en 0,
+  // así que también quedan revocados tras cualquier invalidación (pero válidos mientras
+  // el usuario nunca haya cerrado sesión — compatibilidad con sesiones activas actuales).
+  const invalidatedAt = user.rows[0].session_invalidated_at;
+  if (invalidatedAt && (session.iat ?? 0) <= new Date(invalidatedAt).getTime()) {
+    throw new UnauthenticatedError("Session has been revoked. Please log in again.");
+  }
   const memberships = await query<{ branch_id: number; role: "PV_OPERATOR" | "WAREHOUSE_OPERATOR"; active: boolean }>("SELECT m.branch_id, m.role, m.active FROM memberships m JOIN branches b ON b.id=m.branch_id AND b.organization_id=m.organization_id WHERE m.user_id=$1 AND m.organization_id=$2 AND m.active=true AND b.active=true", [session.userId, session.organizationId]);
   return { userId: session.userId, organizationId: session.organizationId, userActive: true, memberships: memberships.rows.map((membership) => ({ branchId: membership.branch_id, role: membership.role, active: membership.active })) };
 }

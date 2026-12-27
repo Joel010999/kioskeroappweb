@@ -7,3 +7,36 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Notas operativas del proyecto
+
+### Dependencias
+- `xlsx` está vendorado en `vendor/xlsx-0.20.3.tgz` (SheetJS ya no publica en npm; la 0.18.5 de npm tenía CVEs sin fix). Para actualizarla: bajar el tarball nuevo de https://cdn.sheetjs.com a `vendor/` y ajustar la ruta en package.json.
+- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor) y `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión).
+
+### Reposición (reglas de negocio implementadas)
+- **QA-049**: los pedidos internos en tránsito (CONFIRMED, RECEIVED_BY_WAREHOUSE, IN_PREPARATION, PARTIALLY_PREPARED, PREPARED siempre; DISPATCHED/PARTIALLY_RECEIVED dentro de una ventana de 14 días como salvavidas ante recepciones nunca marcadas) descuentan de la sugerencia: `sugerido = max(0, objetivo − stock − en_camino)`. DISPATCHED descuenta solo el remanente no recibido.
+- **QA-050**: `base_stock` es piso del objetivo: `objetivo = MAX(demanda_calculada, base_stock)`. El piso se satisface con stock físico + lo que viene en camino, y manda con historia insuficiente, sin ventas o demanda irregular (si el stock no lo cubre). Tests de regresión en `qa050-base-stock-floor.test.ts`.
+- **QA-051**: se permiten múltiples pedidos al mismo proveedor en la misma semana. Protección anti-duplicados: la idempotency_key se genera al abrir el modal de confirmación (un reintento dentro del mismo modal no duplica; reabrir el modal es un intento nuevo legítimo) y la pantalla recarga la proyección tras confirmar (lo recién pedido descuenta vía QA-049).
+- **QA-052**: no-mercadería excluida de sugerencias/pedidos/reposición. Regla: el PRIMER token de la descripción normalizada ∈ {VIRTUAL, ENVIO, ENVÍO, ENVIOS, ENVÍOS, CARGA, RECARGA} (verificado contra producción: excluye exactamente ENVIOS 1202, ENVIO 2450, VIRTUAL 60028, RECARGA 30 60025 sin atrapar CARGADOR/RECARGABLE reales). Lógica en `src/server/catalog/non-merchandise.ts`. Alcance: motor de reposición (la confirmación rechaza artículos fuera de la proyección automáticamente). La importación de Excel de proveedores NO filtra — no es necesario (los archivos de proveedores no traen pseudo-artículos) pero queda como límite conocido.
+- **Historial de 2 años (reunión con Lorenzo, 22/12/2026)**: la transcripción confirma que pidió combinar 2 años completos, últimas 6 semanas, mismas 6 semanas del año anterior y estacionalidad. Backtest con cobertura real de 20 días: aplicar 104 semanas globalmente empeora WAPE (31,70% → 34,56%). La variante validada usa el promedio neto de 104 semanas solo cuando no hubo ventas en las últimas 6 pero existe señal estacional positiva del año anterior; mejora WAPE total a 31,48% y el segmento estacional puro de 102,71% a 94,58%. Evidencia y método en `scripts/backtest/LORENZO_TWO_YEARS.md`.
+- **Excepciones QA-052** (tabla `article_replenishment_overrides`, migración 024, se administra por SQL):
+  - Forzar inclusión de un excluido: `INSERT INTO article_replenishment_overrides (organization_id, article_id, include_in_replenishment, note) VALUES (1, 60028, true, 'motivo') ON CONFLICT (organization_id, article_id) DO UPDATE SET include_in_replenishment = true, updated_at = now();`
+  - Forzar exclusión de uno no detectado: mismo insert con `false`.
+  - Quitar la excepción (vuelve a la regla automática): `DELETE FROM article_replenishment_overrides WHERE organization_id = 1 AND article_id = 60028;`
+
+### Autenticación y autorización
+- `getAuthorizedContext` es SOLO para páginas: redirige a `/login` si la sesión es inválida. Las APIs deben usar `getCurrentUser` directamente (devuelve null → 401).
+- Logout invalida TODAS las sesiones del usuario (timestamp `session_invalidated_at`, comparado contra el `iat` del token).
+- `canAdministerPlatform` hoy delega en `canManageDepotStock` (operario de depósito = rol de máxima confianza). Es un stopgap documentado: no existe rol ADMIN en el schema.
+- El rate limiting del login es en memoria por proceso — suficiente para una sola instancia; si se escala horizontalmente hace falta un store compartido.
+
+### Verificación
+- `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run test` — usar npm.cmd (no npm) en PowerShell.
+
+## Decisiones de negocio confirmadas por Mónica
+
+QA-049, QA-050, QA-051 y QA-052 están **implementadas** — ver "Reposición (reglas de negocio implementadas)" más arriba.
+
+### Calibración pendiente
+QA-044 (backtest original con 10 días vs. producción con 20) queda resuelto para la variante de Lorenzo por `scripts/backtest/lorenzo-two-years.mjs`, que evalúa 20 días. No confundir QA-044 con el pedido de los dos años: son observaciones distintas.

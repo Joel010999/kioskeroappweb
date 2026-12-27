@@ -1,4 +1,4 @@
-import { query } from "@/server/db/client";
+﻿import { query } from "@/server/db/client";
 import type { Period, Scope } from "@/server/analytics/types";
 import { buildFreshnessWarning } from "@/server/whatsapp/freshness";
 import { getAttention, getDataHealth, getOverview, getStock, getTopProducts } from "@/server/analytics/dashboard";
@@ -448,29 +448,39 @@ export async function queryLowStock(
 
       qValues.push(limit);
 
+      // QA-014: el deduplicado por artículo ocurre en la subconsulta interior; el orden
+      // que alimenta al LIMIT es por saldo ascendente (peores faltantes primero) y el
+      // total real de coincidencias viaja en COUNT(*) OVER() — antes se truncaba por
+      // código de artículo y los faltantes graves quedaban invisibles.
       const rubroStockRes = await query<{
         article_id: number;
         description: string;
         saldo: string;
+        total_count: string;
       }>(
-        `SELECT DISTINCT ON (sl.article_id)
-           sl.article_id,
-           COALESCE(p.payload->>'Descripcion', 'Artículo ' || sl.article_id) AS description,
-           sl.saldo
-         FROM stock_levels_raw sl
-         JOIN products_raw p ON p.organization_id = sl.organization_id AND p.article_id = sl.article_id AND p.branch_id = sl.branch_id
-         WHERE ${filters.join(" AND ")}
-         ORDER BY sl.article_id, sl.saldo ASC
+        `SELECT article_id, description, saldo, COUNT(*) OVER() AS total_count
+         FROM (
+           SELECT DISTINCT ON (sl.article_id)
+             sl.article_id,
+             COALESCE(p.payload->>'Descripcion', 'Artículo ' || sl.article_id) AS description,
+             sl.saldo
+           FROM stock_levels_raw sl
+           JOIN products_raw p ON p.organization_id = sl.organization_id AND p.article_id = sl.article_id AND p.branch_id = sl.branch_id
+           WHERE ${filters.join(" AND ")}
+           ORDER BY sl.article_id, sl.saldo ASC
+         ) deduped
+         ORDER BY saldo ASC, article_id ASC
          LIMIT $${qValues.length}`,
         qValues
       );
 
-      const sortedRows = rubroStockRes.rows.sort((a, b) => Number(a.saldo) - Number(b.saldo));
+      const sortedRows = rubroStockRes.rows;
+      const realTotal = rubroStockRes.rows[0] ? Number(rubroStockRes.rows[0].total_count) : 0;
       return {
         branchName,
         branchId: targetBranch,
         rubro: targetRubro,
-        total: sortedRows.length,
+        total: realTotal,
         items: sortedRows.map((r) => ({
           articleId: r.article_id,
           description: r.description,
@@ -593,6 +603,7 @@ export async function queryDepositAvailability(
       rubro: string | null;
       branch_stock: string;
       depot_stock: string;
+      total_count: string;
     }>(
       `WITH depot_stock AS (
          SELECT sl.article_id, SUM(sl.saldo) AS depot_saldo
@@ -607,29 +618,36 @@ export async function queryDepositAvailability(
          WHERE sl.organization_id = $1 AND sl.branch_id = $2
          GROUP BY sl.article_id
        )
-       SELECT DISTINCT ON (p.article_id)
-         p.article_id,
-         COALESCE(p.payload->>'Descripcion', 'Artículo ' || p.article_id) AS description,
-         p.payload->>'Rubro' AS rubro,
-         COALESCE(bs.branch_saldo, 0) AS branch_stock,
-         ds.depot_saldo AS depot_stock
-       FROM depot_stock ds
-       JOIN products_raw p ON p.organization_id = $1 AND p.article_id = ds.article_id AND p.is_present = true
-       LEFT JOIN branch_stock bs ON bs.article_id = ds.article_id
-       WHERE COALESCE(bs.branch_saldo, 0) <= 0
-         ${rubroFilter}
-       ORDER BY p.article_id, ds.depot_saldo DESC
+       SELECT article_id, description, rubro, branch_stock, depot_stock, COUNT(*) OVER() AS total_count
+       FROM (
+         SELECT DISTINCT ON (p.article_id)
+           p.article_id,
+           COALESCE(p.payload->>'Descripcion', 'Artículo ' || p.article_id) AS description,
+           p.payload->>'Rubro' AS rubro,
+           COALESCE(bs.branch_saldo, 0) AS branch_stock,
+           ds.depot_saldo AS depot_stock
+         FROM depot_stock ds
+         JOIN products_raw p ON p.organization_id = $1 AND p.article_id = ds.article_id AND p.is_present = true
+         LEFT JOIN branch_stock bs ON bs.article_id = ds.article_id
+         WHERE COALESCE(bs.branch_saldo, 0) <= 0
+           ${rubroFilter}
+         ORDER BY p.article_id, ds.depot_saldo DESC
+       ) deduped
+       ORDER BY depot_stock DESC, article_id ASC
        LIMIT $${qValues.length}`,
       qValues
     );
 
-    const sorted = res.rows.sort((a, b) => Number(b.depot_stock) - Number(a.depot_stock));
+    // QA-014: el orden por disponibilidad y el conteo real se resuelven dentro del SQL;
+    // antes el LIMIT truncaba por código de artículo y el total reportaba solo lo truncado.
+    const sorted = res.rows;
+    const realTotal = res.rows[0] ? Number(res.rows[0].total_count) : 0;
 
     return {
       branchName,
       branchId: targetBranch,
       rubro,
-      total: sorted.length,
+      total: realTotal,
       items: sorted.map((r) => ({
         articleId: r.article_id,
         description: r.description,
@@ -1002,7 +1020,8 @@ export async function queryRecentOrders(
   limit = 5
 ) {
   if (branchTarget === "DEPOSITO" || branchId === 1) {
-    return listWarehouseOrders({ limit, offset: 0 });
+    const scope = await resolveScope(DEPOT_BRANCH_ID);
+    return listWarehouseOrders({ organizationId: scope.organizationId ?? null, limit, offset: 0 });
   }
 
   if (branchId !== undefined) {
@@ -1011,14 +1030,16 @@ export async function queryRecentOrders(
   }
 
   // All: return warehouse unified view
-  return listWarehouseOrders({ limit, offset: 0 });
+  const scope = await resolveScope(DEPOT_BRANCH_ID);
+  return listWarehouseOrders({ organizationId: scope.organizationId ?? null, limit, offset: 0 });
 }
 
 /**
  * Queries pending orders across the organization.
  */
 export async function queryPendingOrders() {
-  const summary = await listWarehouseOrders({ limit: 10, offset: 0 });
+  const scope = await resolveScope(DEPOT_BRANCH_ID);
+  const summary = await listWarehouseOrders({ organizationId: scope.organizationId ?? null, limit: 10, offset: 0 });
   const pendingOrders = summary.rows.filter(
     (o) => o.status === "CONFIRMED" || o.status === "IN_PREPARATION" || o.status === "DISPATCHED"
   );
@@ -1282,8 +1303,14 @@ export async function queryCompleteInventory(options: {
   }
 
   if (options.rubro) {
-    if (options.rubro === "__SIN_RUBRO__" || options.rubro === "SIN RUBRO") {
-      whereClauses.push(`(${SQL_RUBRO_EXPRESSION} = 'Sin rubro')`);
+    if (
+      options.rubro === "__SIN_RUBRO__" ||
+      (options.rubro ?? "").trim().toUpperCase() === "SIN RUBRO"
+    ) {
+      // QA-014: SQL_RUBRO_EXPRESSION produce 'SIN RUBRO' en mayúsculas; comparar contra
+      // 'Sin rubro' nunca matcheaba (el = de Postgres es case-sensitive) y el inventario
+      // de artículos sin rubro siempre salía en cero.
+      whereClauses.push(`(${SQL_RUBRO_EXPRESSION} = 'SIN RUBRO')`);
     } else {
       values.push(options.rubro);
       const rIdx = values.length;

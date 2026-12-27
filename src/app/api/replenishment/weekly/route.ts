@@ -16,15 +16,20 @@ export async function GET(request: Request) {
     const status = params.get("status");
     const filter = params.get("filter");
     const sort = params.get("sort");
-    const page = parseOptionalPositiveInteger(params.get("page"), "page") ?? 1;
-    const pageSize = parseOptionalPositiveInteger(params.get("page_size"), "page_size") ?? 25;
+    const complete = params.get("complete") === "true";
+    const page = complete
+      ? 1
+      : parseOptionalPositiveInteger(params.get("page"), "page") ?? 1;
+    const pageSize = complete
+      ? 10_000
+      : parseOptionalPositiveInteger(params.get("page_size"), "page_size") ?? 25;
     const requestedBranchId = parseOptionalPositiveInteger(params.get("branch_id"), "branch_id");
     const { context, scope } = await getAuthorizedScope(new URLSearchParams());
     if (requestedBranchId !== undefined && requestedBranchId !== scope.branchId)
       throw new ForbiddenError();
     if (!canConfirmReplenishment(context, scope.branchId)) throw new ForbiddenError();
     if (!planningDate) throw new RequestValidationError("planning_date is required.");
-    if (pageSize > 100) throw new RequestValidationError("page_size cannot exceed 100.");
+    if (!complete && pageSize > 100) throw new RequestValidationError("page_size cannot exceed 100.");
     if (status && !(weeklyReplenishmentStatuses as readonly string[]).includes(status)) throw new RequestValidationError("status is not valid.");
     const filters = ["WITH_SUGGESTION", "NO_SUGGESTION", "REVIEW_REQUIRED", "NO_DEMAND", "INSUFFICIENT_HISTORY", "IRREGULAR_DEMAND", "ZERO_STOCK", "NEGATIVE_STOCK", "DEPOT_POSITIVE", "DEPOT_ZERO", "DEPOT_NEGATIVE", "DEPOT_NO_ROW", "DEPOT_NOT_POSITIVE", "SUGGESTION_EXCEEDS_DEPOT", "SUPPLY_DEPOT", "SUPPLY_DIRECT_SUPPLIER", "SUPPLY_UNDEFINED", "TO_REPLENISH", "INACTIVE"] as const;
     const sorts = ["SUGGESTED_DESC", "DEMAND_DESC", "STOCK_ASC", "DEPOT_GAP_DESC", "RUBRO_ASC"] as const;
