@@ -4,7 +4,7 @@ import { query } from "@/server/db/client";
 import { UnauthenticatedError } from "./errors";
 
 export const AUTH_SESSION_COOKIE = "quiosquero_session";
-export type AuthorizationRole = "PV_OPERATOR" | "WAREHOUSE_OPERATOR" | "ADMIN";
+export type AuthorizationRole = "PV_OPERATOR" | "WAREHOUSE_OPERATOR";
 export type AuthorizationMembership = { branchId: number; role: AuthorizationRole; active: boolean };
 export type AuthorizationContext = { userId: number; organizationId: number; userActive: boolean; memberships: AuthorizationMembership[] };
 type SessionPayload = { userId: number; organizationId: number; expiresAt: number; iat?: number };

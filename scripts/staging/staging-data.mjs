@@ -12,19 +12,19 @@ export const STAGING_USERS = [
     email: "centro@gmail.com",
     name: "QA Centro Staging",
     branchId: 2,
-    roles: ["PV_OPERATOR"],
+    role: "PV_OPERATOR",
   },
   {
     email: "jardin@gmail.com",
     name: "QA Jardín Staging",
     branchId: 3,
-    roles: ["PV_OPERATOR"],
+    role: "PV_OPERATOR",
   },
   {
     email: "deposito@gmail.com",
     name: "QA Depósito Staging",
     branchId: 1,
-    roles: ["WAREHOUSE_OPERATOR", "ADMIN"],
+    role: "WAREHOUSE_OPERATOR",
   },
 ];
 
