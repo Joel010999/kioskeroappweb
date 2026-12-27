@@ -6,6 +6,8 @@ vi.mock("@/server/db/client", () => ({
   withTransaction: vi.fn(),
 }));
 
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 import {
   formatBuenosAiresDate,
   formatBuenosAiresDateTime,

@@ -26,6 +26,8 @@ vi.mock("@/server/auth/sources", () => ({
   getSourceForBranch: vi.fn().mockResolvedValue("mock_source_1"),
 }));
 
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 describe("WhatsApp Bot — Excel Replenishment by Rubro", () => {
   const refDate = new Date("2026-10-18T12:00:00.000Z");
   const testPhone = "5491112345678";

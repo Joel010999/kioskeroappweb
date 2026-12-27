@@ -1,7 +1,6 @@
 import { getCurrentUser } from "@/server/auth/context";
 import { canAdministerPlatform } from "@/server/auth/policies";
 import { ForbiddenError } from "@/server/auth/errors";
-import { DEPOT_BRANCH_ID } from "@/server/analytics/weekly-replenishment";
 import { apiResponse } from "@/app/api/dashboard/_shared";
 import { getEncryptedPairingCode } from "@/server/whatsapp/baileys/pairing-store";
 import { query } from "@/server/db/client";
@@ -25,7 +24,7 @@ export async function GET() {
     }
 
     // 2. QA-003: control de rol — solo administración de plataforma puede leer el código.
-    if (!canAdministerPlatform(context, DEPOT_BRANCH_ID)) {
+    if (!canAdministerPlatform(context)) {
       throw new ForbiddenError("Solo la administración de plataforma puede obtener el código de vinculación.");
     }
 

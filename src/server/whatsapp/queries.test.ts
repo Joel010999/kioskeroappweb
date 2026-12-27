@@ -6,6 +6,12 @@ vi.mock("@/server/db/client", () => ({
   withTransaction: vi.fn(),
 }));
 
+vi.mock("@/server/auth/sources", () => ({
+  getSourceForBranch: vi.fn(async (_orgId: number, branchId: number) => `branch_${branchId}_source`),
+}));
+
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 import {
   queryOrderDetail,
   queryProductStock,

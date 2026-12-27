@@ -37,9 +37,9 @@ Configurar en el servicio Web `kioskeroapp-staging` tomando como plantilla [`.en
 
 ## 3. Tablas Externas de Alegón (Bootstrap Requerido Antes del Primer Deploy)
 
-[`railway.toml`](../railway.toml) ejecuta automáticamente `preDeployCommand = "npm run db:migrate"`, que aplica [`migrations/001..024`](../migrations) en orden lexicográfico.
+[`railway.toml`](../railway.toml) ejecuta automáticamente `preDeployCommand = "npm run db:migrate"`, que aplica [`migrations/001..025`](../migrations) en orden lexicográfico.
 
-En una base PostgreSQL nueva de Railway, **5 tablas externas de Alegón** no son creadas por `migrations/001..024` porque en producción las sincroniza el conector externo:
+En una base PostgreSQL nueva de Railway, **5 tablas externas de Alegón** no son creadas por `migrations/001..025` porque en producción las sincroniza el conector externo:
 
 1. `organizations` (requerida desde `004_authorization_foundation.sql` y `006`, `007`, `008`, `011`, `018`, `019`).
 2. `sources` (consultada por [`src/server/auth/sources.ts`](../src/server/auth/sources.ts) y [`src/server/inventory/freshness.ts`](../src/server/inventory/freshness.ts)).
@@ -80,7 +80,7 @@ npm run staging:init
 
 Esto ejecuta secuencialmente:
 1. `--phase=bootstrap`: crea las 5 tablas externas, inserta `organizations (id=1)` marcado `[STAGING SYNTHETIC]` y `sources` activas (`staging_deposito`, `staging_centro`, `staging_jardin`).
-2. `--phase=migrate`: descubre y aplica `001_orders.sql` hasta `024_article_replenishment_overrides.sql` en orden estricto dentro de `renderbyte_schema_migrations`.
+2. `--phase=migrate`: descubre y aplica `001_orders.sql` hasta `025_platform_admin_role.sql` en orden estricto dentro de `renderbyte_schema_migrations`.
 3. `--phase=seed`: inserta de forma 100% idempotente los 34 artículos sintéticos (`1001`–`1034`), stock por sucursal, movimientos semanales (`VT`/`IN`/`AJUS` + fila edge no numérica + historial de 104 semanas para `1033`), proveedores (`50350`, `50100`, `50200`, `50400`), reglas de suministro, ejemplos de stock base/pedidos pendientes, overrides de reposición (`1030`/`1032`), dos pedidos activos de Centro al mismo proveedor `50350` en la misma semana (QA-051) y usuarios QA con password `scrypt`.
 
    *Re-ejecutar el seed refresca las fechas relativas:* los movimientos (vía `ON CONFLICT (external_key) DO UPDATE` sobre `fedepo`) y los pedidos activos (vía `UPDATE` de `planning_date`/`status`/`completed_at`) se re-anclan al día/semana de la corrida, así que los fixtures "recientes" y "de la semana actual" no envejecen entre ejecuciones. Los items de los pedidos activos también se restauran (cantidades sugeridas/aprobadas/preparadas/despachadas/recibidas vía `ON CONFLICT (order_id, article_id) DO UPDATE`), de modo que recepciones o preparaciones hechas durante smoke tests no contaminen el siguiente seed ni el descuento de pendientes (QA-049).
@@ -89,7 +89,7 @@ Esto ejecuta secuencialmente:
 ### Paso C — Desplegar servicio Web `kioskeroapp-staging`
 1. Conectar al repo `Joel010999/kioskeroappweb`, rama **`staging`**.
 2. Cargar las variables de entorno de la Sección 2 (`DATABASE_URL` apuntando a `kioskeroapp-staging-db`).
-3. Ejecutar deploy. `railway.toml` correrá `npm run db:migrate` (verificando que `001`..`024` ya están aplicadas) e iniciará Next.js (`npm run start`).
+3. Ejecutar deploy. `railway.toml` correrá `npm run db:migrate` (verificando que `001`..`025` ya están aplicadas) e iniciará Next.js (`npm run start`).
 
 ---
 
@@ -101,7 +101,7 @@ Esto ejecuta secuencialmente:
 | :--- | :--- | :--- | :---: | :--- |
 | CENTRO | `PV_OPERATOR` | `centro@gmail.com` | `2` | `staging_centro` |
 | JARDÍN | `PV_OPERATOR` | `jardin@gmail.com` | `3` | `staging_jardin` |
-| DEPÓSITO | `WAREHOUSE_OPERATOR` | `deposito@gmail.com` | `1` | `staging_deposito` |
+| DEPÓSITO | `WAREHOUSE_OPERATOR` + `ADMIN` | `deposito@gmail.com` | `1` | `staging_deposito` |
 
 *Contraseña inicial sintética configurable vía `STAGING_TEST_PASSWORD` (por defecto `StagingQA!2026`).*
 
@@ -132,8 +132,9 @@ Esto ejecuta secuencialmente:
 
 ## 6. Checklist de Validación Obligatoria en `staging` (Pre-Aprobación a `main`)
 
-1. **Migraciones:** verificar `renderbyte_schema_migrations` (`001`..`024`), FKs, índices y ausencia de errores en logs de `preDeployCommand`. En particular, confirmar que `orders_internal_replenishment_period_unique` **no existe** (023) y que `article_replenishment_overrides` existe (024).
+1. **Migraciones:** verificar `renderbyte_schema_migrations` (`001`..`025`), FKs, índices y ausencia de errores en logs de `preDeployCommand`. En particular, confirmar que `orders_internal_replenishment_period_unique` **no existe** (023), que `article_replenishment_overrides` existe (024) y que el rol `ADMIN` existe en el CHECK de `memberships` con backfill desde operarios de depósito activos (025).
 2. **Autenticación y Permisos:** login con `centro@gmail.com`, `jardin@gmail.com` y `deposito@gmail.com`; confirmar rechazo `401/403` entre sucursales (`Centro` no edita `Jardín`, `Depósito` tiene alcance warehouse y rechazado en rutas exclusivas de PV si aplica).
+   - **CSRF (proxy `src/proxy.ts`):** un `POST /api/auth/login` con `Origin` same-origin llega al handler (credenciales inválidas → `401`), y el mismo POST con `Origin` externo (ej. `https://evil.example`) o sin `Origin` responde `403` + `{"error":"CSRF_VALIDATION_FAILED"}`. La suite live lo cubre en el check `1b` — el helper `request()` envía `Origin` same-origin por defecto en métodos no seguros.
 3. **Stock Base (`/base-stock` + `/api/base-stock`):**
    - Consultar Centro vs Jardín en `1004` (`12` vs `0`).
    - Configurar un nuevo artículo con valor positivo, luego `0` explícito, editar preservando `notes`, y eliminar configuración verificando retorno a `null` (sin configuración).
@@ -148,7 +149,7 @@ Esto ejecuta secuencialmente:
    - Verificar alerta `ORDER_SNAPSHOT_DIFF` para `1005` y **0 alertas** para `1006`.
    - Aplicar fecha de corte en `1005`, comprobar recalculo excluyendo ventas pre-corte, y limpiar corte al finalizar prueba.
 6. **Bot / Excel (sin Baileys conectado):**
-   - Verificar `/api/admin/whatsapp/pairing` devuelve `{ status: "unlinked" }` (confirmando bot desvinculado). El endpoint exige `canAdministerPlatform` (QA-003): ejecutarlo con el usuario de **Depósito** (`deposito@gmail.com`, `WAREHOUSE_OPERATOR`), no con un operario PV, que recibe 403 correctamente.
+   - Verificar `/api/admin/whatsapp/pairing` devuelve `{ status: "unlinked" }` (confirmando bot desvinculado). El endpoint exige `canAdministerPlatform` (QA-003), que desde la migración 025 requiere una membresía `ADMIN` activa: ejecutarlo con el usuario de **Depósito** (`deposito@gmail.com`, `WAREHOUSE_OPERATOR` + `ADMIN`), no con un operario PV, que recibe 403 correctamente.
    - Ejecutar smoke tests de queries y generación real de `.xlsx` contra `STAGING_DATABASE_URL` verificando múltiples hojas, paginación y resultados completos de proveedor `50350` sin límite fijo de 50 filas.
 7. **UI Desktop / Tablet / Mobile:** login real en URL pública de `kioskeroapp-staging`, navegar por `/dashboard`, `/replenishment`, `/base-stock`, `/orders`, `/supply-rules`.
 8. **Gate final:** sólo tras completar 1–7 sin regresiones se autoriza merge/push hacia `main`.

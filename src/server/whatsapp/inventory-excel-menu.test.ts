@@ -17,6 +17,12 @@ vi.mock("@/server/db/client", () => ({
   withTransaction: vi.fn(),
 }));
 
+vi.mock("@/server/auth/sources", () => ({
+  getSourceForBranch: vi.fn(async (_orgId: number, branchId: number) => `branch_${branchId}_source`),
+}));
+
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 describe("WhatsApp Bot — Menú Inicial y Solicitud de Excel de Inventario Completo", () => {
   const testPhone = "5491199990000";
   const refDate = new Date("2026-11-13T12:00:00Z");
