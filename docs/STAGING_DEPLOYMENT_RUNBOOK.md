@@ -139,7 +139,7 @@ Esto ejecuta secuencialmente:
    - Configurar un nuevo artículo con valor positivo, luego `0` explícito, editar preservando `notes`, y eliminar configuración verificando retorno a `null` (sin configuración).
 4. **Reposición Semanal (`/replenishment` + `/api/replenishment/weekly`):**
    - Verificar que `1002` aparece en catálogo completo/proveedor `50350` y `1003` se excluye salvo filtro inactivos.
-   - **QA-049:** confirmar en `1007` que Centro descuenta solo su pedido pendiente (`5u`) y no las `4u` de Jardín, que `depot_committed` suma ambos si corresponden al depósito, y que `suggested_quantity = ceil(max(0, target_stock − max(0, stock_current) − pending_order_quantity))`.
+   - **QA-049:** confirmar en `1007` que Centro descuenta sus pedidos pendientes (`>= 5u`: el seed aporta 5 y cualquier otro pedido de Centro creado durante smoke tests también debe sumarse al descuento), que `depot_committed` suma ambos si corresponden al depósito, y que `suggested_quantity = ceil(max(0, target_stock − max(0, stock_current) − pending_order_quantity))` usando el pendiente total devuelto.
    - **QA-050:** en `1034`, `base_stock=10` actúa como piso — `target_stock=10` aunque la demanda calculada da un objetivo menor.
    - **QA-051:** Centro tiene **dos pedidos internos activos** en la misma semana de planificación con `target_supplier='50350'` (solo posible sin el índice único eliminado en 023); confirmar que ambos aparecen y que la sugerencia descuenta lo pendiente de ambos.
    - **QA-052:** en `page_size=100`, `1029` (VIRTUAL) y `1032` (override=false) no aparecen; `1030` (ENVIOS, override=true) y `1031` (CARGADOR, no es CARGA) sí aparecen.
@@ -148,7 +148,7 @@ Esto ejecuta secuencialmente:
    - Verificar alerta `ORDER_SNAPSHOT_DIFF` para `1005` y **0 alertas** para `1006`.
    - Aplicar fecha de corte en `1005`, comprobar recalculo excluyendo ventas pre-corte, y limpiar corte al finalizar prueba.
 6. **Bot / Excel (sin Baileys conectado):**
-   - Verificar `/api/admin/whatsapp/pairing` devuelve `{ status: "unlinked" }` (confirmando bot desvinculado).
+   - Verificar `/api/admin/whatsapp/pairing` devuelve `{ status: "unlinked" }` (confirmando bot desvinculado). El endpoint exige `canAdministerPlatform` (QA-003): ejecutarlo con el usuario de **Depósito** (`deposito@gmail.com`, `WAREHOUSE_OPERATOR`), no con un operario PV, que recibe 403 correctamente.
    - Ejecutar smoke tests de queries y generación real de `.xlsx` contra `STAGING_DATABASE_URL` verificando múltiples hojas, paginación y resultados completos de proveedor `50350` sin límite fijo de 50 filas.
 7. **UI Desktop / Tablet / Mobile:** login real en URL pública de `kioskeroapp-staging`, navegar por `/dashboard`, `/replenishment`, `/base-stock`, `/orders`, `/supply-rules`.
 8. **Gate final:** sólo tras completar 1–7 sin regresiones se autoriza merge/push hacia `main`.

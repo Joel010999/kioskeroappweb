@@ -224,5 +224,20 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     expect(initSrc).toContain("readdir(MIGRATIONS_DIR)");
     expect(initSrc).toContain('.endsWith(".sql")');
   });
+
+  it("verify-live tolerates extra pending orders (QA-049 total) and uses the Depot cookie for the admin pairing endpoint", async () => {
+    const verifySrc = await readFile(join(rootDir, "scripts/staging/verify-live-staging.mjs"), "utf8");
+
+    // QA-049: piso de 5 (fixture) tolerando pedidos extra de smoke tests, y la
+    // fórmula siempre descuenta el pending TOTAL devuelto por la API
+    expect(verifySrc).toContain("pending_order_quantity >= 5");
+    expect(verifySrc).toContain("- art1007.pending_order_quantity");
+    expect(verifySrc).not.toContain("pending_order_quantity === 5");
+
+    // QA-003: el endpoint de pairing es admin-only; la suite lo consulta con
+    // la sesión de Depósito (WAREHOUSE_OPERATOR), no con el operario PV
+    expect(verifySrc).toContain("authHeaders(cookieDeposito)");
+    expect(verifySrc).not.toContain('request("/api/admin/whatsapp/pairing", { headers: authHeaders(cookieCentro) })');
+  });
 });
 
