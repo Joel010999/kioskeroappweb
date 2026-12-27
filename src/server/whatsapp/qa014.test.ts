@@ -21,6 +21,8 @@ vi.mock("@/server/inventory/freshness", () => ({
   logInventoryAudit: vi.fn(),
 }));
 
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 import { queryLowStock, queryDepositAvailability, queryCompleteInventory } from "./queries";
 
 describe("QA-014: consultas del bot incompletas o incorrectas", () => {

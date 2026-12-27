@@ -26,22 +26,11 @@ import {
   type BranchProvenance,
 } from "@/server/inventory/freshness";
 import type { BranchTarget } from "./types";
+import { getRequiredDashboardOrganizationId } from "./organization";
 
-const DEFAULT_ORG_ID = 1;
-
-/**
- * Resolves the Scope for a given branch safely, with fallback if sources table
- * is empty or during isolated tests.
- */
 export async function resolveScope(branchId: number): Promise<Scope> {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
-  let sourceId = process.env.DASHBOARD_SOURCE_ID || `branch_${branchId}_source`;
-
-  try {
-    sourceId = await getSourceForBranch(orgId, branchId);
-  } catch {
-    // Fallback if not configured in sources table
-  }
+  const orgId = getRequiredDashboardOrganizationId();
+  const sourceId = await getSourceForBranch(orgId, branchId);
 
   return {
     organizationId: orgId,
@@ -82,7 +71,7 @@ export async function queryProductStock(
   branchTarget: BranchTarget = "ALL",
   branchId?: number
 ): Promise<{ items: ProductStockItem[]; totalFound: number }> {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
 
   // 1. Find matching products in products_raw
   let productsRes: {
@@ -412,7 +401,7 @@ export async function queryLowStock(
     branchId ??
     (branchTarget === "CENTRO" ? 2 : branchTarget === "JARDIN" ? 3 : branchTarget === "DEPOSITO" ? 1 : 1);
   const branchName = targetBranch === 1 ? "Depósito Central" : targetBranch === 2 ? "Centro" : "Jardín";
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const now = getServerTime();
   const branchProv = await getBranchProvenance(targetBranch, orgId, now);
 
@@ -555,7 +544,7 @@ export async function queryDepositAvailability(
   depotProvenance?: BranchProvenance;
   isDepotCurrent?: boolean;
 }> {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const targetBranch = branchId === 3 ? 3 : 2;
   const branchName = targetBranch === 2 ? "Centro" : "Jardín";
   const now = getServerTime();
@@ -691,7 +680,7 @@ export async function queryStockAlerts(
     (branchTarget === "CENTRO" ? 2 : branchTarget === "JARDIN" ? 3 : branchTarget === "DEPOSITO" ? 1 : 2);
   const scope = await resolveScope(targetBranch);
   const branchName = targetBranch === 1 ? "Depósito Central" : targetBranch === 2 ? "Centro" : "Jardín";
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
 
   const now = getServerTime();
   const branchProv = await getBranchProvenance(targetBranch, orgId, now);
@@ -771,7 +760,7 @@ export async function queryReplenishment(
 }> {
   const scope = await resolveScope(branchId);
   const depotScope = await resolveScope(DEPOT_BRANCH_ID);
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const now = getServerTime();
   const depotProv = await getBranchProvenance(DEPOT_BRANCH_ID, orgId, now);
 
@@ -1054,7 +1043,7 @@ export async function queryPendingOrders() {
  * Queries supplier information for a product.
  */
 export async function queryProductSupplier(search: { articleId?: number; productSearch?: string }) {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const values: unknown[] = [orgId];
   let where = "p.organization_id = $1 AND p.is_present = true";
 
@@ -1097,7 +1086,7 @@ export async function queryProductSupplier(search: { articleId?: number; product
  * to numeric supplier codes and query real product catalog data.
  */
 export async function querySupplierProducts(supplierSearch: string) {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const resolved = resolveSupplier(supplierSearch);
 
   let targetCode: string | null = null;
@@ -1270,7 +1259,7 @@ export async function queryCompleteInventory(options: {
   includeInactive?: boolean;
   limit?: number;
 }): Promise<CompleteInventoryResult> {
-  const orgId = Number(process.env.DASHBOARD_ORGANIZATION_ID || DEFAULT_ORG_ID);
+  const orgId = getRequiredDashboardOrganizationId();
   const now = getServerTime();
   const branchTarget: BranchTarget =
     options.branchTarget ??

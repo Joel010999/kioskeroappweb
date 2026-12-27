@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ### Dependencias
 - `xlsx` está vendorado en `vendor/xlsx-0.20.3.tgz` (SheetJS ya no publica en npm; la 0.18.5 de npm tenía CVEs sin fix). Para actualizarla: bajar el tarball nuevo de https://cdn.sheetjs.com a `vendor/` y ajustar la ruta en package.json.
-- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor) y `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión).
+- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor), `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión) y `025_platform_admin_role.sql` (rol `ADMIN` real + backfill desde operarios de depósito activos — obligatoria para que `canAdministerPlatform` funcione tras el cambio de rol).
 
 ### Reposición (reglas de negocio implementadas)
 - **QA-049**: los pedidos internos en tránsito (CONFIRMED, RECEIVED_BY_WAREHOUSE, IN_PREPARATION, PARTIALLY_PREPARED, PREPARED siempre; DISPATCHED/PARTIALLY_RECEIVED dentro de una ventana de 14 días como salvavidas ante recepciones nunca marcadas) descuentan de la sugerencia: `sugerido = max(0, objetivo − stock − en_camino)`. DISPATCHED descuenta solo el remanente no recibido.
@@ -28,7 +28,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ### Autenticación y autorización
 - `getAuthorizedContext` es SOLO para páginas: redirige a `/login` si la sesión es inválida. Las APIs deben usar `getCurrentUser` directamente (devuelve null → 401).
 - Logout invalida TODAS las sesiones del usuario (timestamp `session_invalidated_at`, comparado contra el `iat` del token).
-- `canAdministerPlatform` hoy delega en `canManageDepotStock` (operario de depósito = rol de máxima confianza). Es un stopgap documentado: no existe rol ADMIN en el schema.
+- `canAdministerPlatform` exige una membresía `ADMIN` activa (migración 025). Ser operario de depósito por sí solo ya no habilita administración de plataforma; los operarios existentes conservan acceso vía backfill a una membresía ADMIN separada y revocable.
+- CSRF: `src/proxy.ts` valida el `Origin` en TODOS los requests no seguros (POST/PUT/DELETE/…) a `/api/*` contra el origen esperado (respeta `x-forwarded-host`/`x-forwarded-proto`); rechaza con `403 CSRF_VALIDATION_FAILED`. No hay excepciones — login/logout incluidos. Los métodos GET/HEAD/OPTIONS pasan sin Origin.
+- El bot de WhatsApp (`whatsapp-daemon.mjs` y `src/server/whatsapp/queries.ts`) exige `DASHBOARD_ORGANIZATION_ID` configurado como entero positivo: sin fallback a `1` ni a `DASHBOARD_SOURCE_ID`; un source ausente en la tabla `sources` falla en vez de esconder configuración rota.
 - El rate limiting del login es en memoria por proceso — suficiente para una sola instancia; si se escala horizontalmente hace falta un store compartido.
 
 ### Verificación

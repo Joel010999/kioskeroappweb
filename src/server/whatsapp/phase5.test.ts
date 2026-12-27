@@ -20,6 +20,12 @@ vi.mock("@/server/db/client", () => ({
   withTransaction: vi.fn(),
 }));
 
+vi.mock("@/server/auth/sources", () => ({
+  getSourceForBranch: vi.fn(async (_orgId: number, branchId: number) => `branch_${branchId}_source`),
+}));
+
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 describe("WhatsApp Phase 5 — Uncapped Search, Pagination & Complete Inventory", () => {
   const testPhone = "5491199990000";
 

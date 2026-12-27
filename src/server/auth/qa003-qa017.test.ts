@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canAdministerPlatform } from "./policies";
-import type { AuthorizationContext } from "./context";
+import type { AuthorizationContext, AuthorizationRole } from "./context";
 
 vi.mock("@/server/db/client", () => ({
   query: vi.fn(),
@@ -17,23 +17,57 @@ import { query } from "@/server/db/client";
 import { cookies } from "next/headers";
 import { getCurrentUser, createDevelopmentSessionToken, parseSession } from "./context";
 
-function ctx(memberships: Array<{ branchId: number; role: string; active: boolean }>): AuthorizationContext {
-  return { userId: 1, organizationId: 1, userActive: true, memberships } as never;
+function ctx(memberships: Array<{ branchId: number; role: AuthorizationRole; active: boolean }>, userActive = true): AuthorizationContext {
+  return { userId: 1, organizationId: 1, userActive, memberships };
 }
 
 describe("QA-003: código de vinculación WhatsApp requiere administración de plataforma", () => {
   it("un operador de punto de venta no puede administrar la plataforma", () => {
-    expect(canAdministerPlatform(ctx([{ branchId: 2, role: "PV_OPERATOR", active: true }]), 1)).toBe(false);
+    expect(canAdministerPlatform(ctx([{ branchId: 2, role: "PV_OPERATOR", active: true }]))).toBe(false);
   });
 
-  it("el operario del depósito sí puede (rol de mayor confianza del modelo actual)", () => {
-    expect(canAdministerPlatform(ctx([{ branchId: 1, role: "WAREHOUSE_OPERATOR", active: true }]), 1)).toBe(true);
+  it("el operario del depósito por sí solo ya no administra — el rol ADMIN es requisito propio", () => {
+    expect(canAdministerPlatform(ctx([{ branchId: 1, role: "WAREHOUSE_OPERATOR", active: true }]))).toBe(false);
+  });
+
+  it("una membresía ADMIN activa habilita la administración", () => {
+    expect(canAdministerPlatform(ctx([{ branchId: 1, role: "ADMIN", active: true }]))).toBe(true);
+    // ADMIN convive con el rol operativo sin depender de él.
+    expect(
+      canAdministerPlatform(
+        ctx([
+          { branchId: 1, role: "WAREHOUSE_OPERATOR", active: true },
+          { branchId: 1, role: "ADMIN", active: true },
+        ]),
+      ),
+    ).toBe(true);
+  });
+
+  it("una membresía ADMIN inactiva (revocada) no habilita nada", () => {
+    expect(canAdministerPlatform(ctx([{ branchId: 1, role: "ADMIN", active: false }]))).toBe(false);
+  });
+
+  it("un usuario inactivo no administra aunque conserve membresía ADMIN", () => {
+    expect(canAdministerPlatform(ctx([{ branchId: 1, role: "ADMIN", active: true }], false))).toBe(false);
+  });
+
+  it("las membresías de otra organización no aplican: el contexto ya viene filtrado por la sesión", () => {
+    // getCurrentUser solo carga memberships de session.organizationId — si un ADMIN de
+    // otra org no está en context.memberships, la política no lo ve.
+    expect(canAdministerPlatform(ctx([]))).toBe(false);
   });
 
   it("el endpoint de pairing aplica el control de rol", () => {
     const route = readFileSync(join(process.cwd(), "src/app/api/admin/whatsapp/pairing/route.ts"), "utf8");
     expect(route).toContain("canAdministerPlatform");
     expect(route).toContain("ForbiddenError");
+  });
+
+  it("la migración 025 incorpora ADMIN al CHECK y respalda membresías ADMIN desde WAREHOUSE activos", () => {
+    const migration = readFileSync(join(process.cwd(), "migrations/025_platform_admin_role.sql"), "utf8");
+    expect(migration).toContain("CHECK (role IN ('PV_OPERATOR','WAREHOUSE_OPERATOR','ADMIN'))");
+    expect(migration).toContain("WHERE role='WAREHOUSE_OPERATOR' AND active=true");
+    expect(migration).toContain("ON CONFLICT (user_id, organization_id, branch_id, role)");
   });
 });
 

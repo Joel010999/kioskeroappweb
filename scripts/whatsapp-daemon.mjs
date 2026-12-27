@@ -21,6 +21,9 @@ const { maskPhone } = await import(
 const { query } = await import(
   "../src/server/db/client.ts"
 );
+const { getRequiredDashboardOrganizationId } = await import(
+  "../src/server/whatsapp/organization.ts"
+);
 
 const logger = pino({
   level: process.env.LOG_LEVEL || "info",
@@ -40,6 +43,18 @@ if (!sessionEncryptionKey) {
   logger.error("FATAL: WHATSAPP_SESSION_ENCRYPTION_KEY environment variable is missing.");
   process.exit(1);
 }
+
+let organizationId;
+try {
+  organizationId = getRequiredDashboardOrganizationId();
+} catch (err) {
+  logger.error(
+    { err: err instanceof Error ? err.message : String(err) },
+    "FATAL: invalid or missing DASHBOARD_ORGANIZATION_ID."
+  );
+  process.exit(1);
+}
+logger.info({ organizationId }, "Dashboard organization configured.");
 
 // Module-level worker & lifecycle state
 let activeWorker = null;

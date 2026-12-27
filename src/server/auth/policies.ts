@@ -20,11 +20,11 @@ export function canConfirmReplenishment(context: AuthorizationContext, originBra
 // nunca un operador de punto de venta — antes cualquier usuario autenticado podía sobrescribirlo.
 export function canManageDepotStock(context: AuthorizationContext, depotBranchId: number) { return context.userActive && membership(context, depotBranchId, "WAREHOUSE_OPERATOR"); }
 // QA-003: el código de vinculación de WhatsApp es un secreto de infraestructura — con él
-// cualquiera puede enlazar la sesión del bot a otro teléfono. El esquema de roles actual no
-// tiene ADMIN (CHECK: solo PV_OPERATOR/WAREHOUSE_OPERATOR); hasta que exista, la
-// administración de plataforma queda restringida al operario del depósito, el rol operativo
-// de mayor confianza. Antes cualquier usuario autenticado (incluido un PV) podía leerlo.
-export function canAdministerPlatform(context: AuthorizationContext, depotBranchId: number) { return canManageDepotStock(context, depotBranchId); }
+// cualquiera puede enlazar la sesión del bot a otro teléfono. La administración de
+// plataforma exige una membresía ADMIN activa (rol real, migración 025); ser operario
+// de depósito por sí solo ya no alcanza. Antes cualquier usuario autenticado (incluido
+// un PV) podía leerlo.
+export function canAdministerPlatform(context: AuthorizationContext) { return context.userActive && context.memberships.some((item) => item.active && item.role === "ADMIN"); }
 export function canPrepareOrder(context: AuthorizationContext, order: AuthorizedOrder) { return belongsToOrganization(context, order) && order.destinationBranchId !== null && membership(context, order.destinationBranchId, "WAREHOUSE_OPERATOR"); }
 export function canDispatchOrder(context: AuthorizationContext, order: AuthorizedOrder) { return canPrepareOrder(context, order); }
 export function canReceiveOrder(context: AuthorizationContext, order: AuthorizedOrder) { return belongsToOrganization(context, order) && order.originBranchId !== null && membership(context, order.originBranchId, "PV_OPERATOR"); }

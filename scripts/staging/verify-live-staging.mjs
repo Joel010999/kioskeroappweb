@@ -7,14 +7,21 @@
 const BASE_URL = process.env.STAGING_APP_URL || "https://kioskeroapp-staging-staging.up.railway.app";
 const STAGING_PASSWORD = process.env.STAGING_TEST_PASSWORD || "StagingQA!2026";
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
 async function request(path, options = {}) {
   const url = `${BASE_URL}${path}`;
+  const method = (options.method || "GET").toUpperCase();
+  // El proxy CSRF exige Origin same-origin en métodos no seguros; un Origin explícito
+  // en options.headers tiene precedencia para pruebas negativas.
+  const headers = {
+    "Content-Type": "application/json",
+    ...(SAFE_METHODS.has(method) ? {} : { Origin: new URL(BASE_URL).origin }),
+    ...(options.headers || {}),
+  };
   const res = await fetch(url, {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+    headers,
     redirect: "manual",
   });
 
@@ -69,7 +76,21 @@ async function runLiveTests() {
     record("1. Acceso no autenticado redirige a /login", isRedirect, `status=${res.status}`);
   }
 
-  // 2. Authentication: invalid credentials rejected
+  // 1b. CSRF: un POST con Origin externo es rechazado por el proxy antes de tocar el handler
+  {
+    const res = await request("/api/auth/login", {
+      method: "POST",
+      headers: { Origin: "https://evil.example" },
+      body: JSON.stringify({ email: "centro@gmail.com", password: "WrongPassword!" }),
+    });
+    record(
+      "1b. CSRF: POST /api/auth/login con Origin externo responde 403 CSRF_VALIDATION_FAILED",
+      res.status === 403 && res.data?.error === "CSRF_VALIDATION_FAILED",
+      `status=${res.status}, body=${JSON.stringify(res.data)}`
+    );
+  }
+
+  // 2. Authentication: invalid credentials rejected (Origin same-origin automático)
   {
     const res = await request("/api/auth/login", {
       method: "POST",

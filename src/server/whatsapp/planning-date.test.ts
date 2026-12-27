@@ -18,6 +18,8 @@ vi.mock("@/server/analytics/weekly-replenishment", () => ({
   getWeeklyReplenishment: vi.fn(),
 }));
 
+process.env.DASHBOARD_ORGANIZATION_ID = "1";
+
 import { getWeeklyReplenishment } from "@/server/analytics/weekly-replenishment";
 import { queryReplenishment, queryReplenishmentExcelData } from "./queries";
 
