@@ -37,9 +37,9 @@ Configurar en el servicio Web `kioskeroapp-staging` tomando como plantilla [`.en
 
 ## 3. Tablas Externas de Alegón (Bootstrap Requerido Antes del Primer Deploy)
 
-[`railway.toml`](../railway.toml) ejecuta automáticamente `preDeployCommand = "npm run db:migrate"`, que aplica [`migrations/001..019`](../migrations) en orden lexicográfico.
+[`railway.toml`](../railway.toml) ejecuta automáticamente `preDeployCommand = "npm run db:migrate"`, que aplica [`migrations/001..024`](../migrations) en orden lexicográfico.
 
-En una base PostgreSQL nueva de Railway, **5 tablas externas de Alegón** no son creadas por `migrations/001..019` porque en producción las sincroniza el conector externo:
+En una base PostgreSQL nueva de Railway, **5 tablas externas de Alegón** no son creadas por `migrations/001..024` porque en producción las sincroniza el conector externo:
 
 1. `organizations` (requerida desde `004_authorization_foundation.sql` y `006`, `007`, `008`, `011`, `018`, `019`).
 2. `sources` (consultada por [`src/server/auth/sources.ts`](../src/server/auth/sources.ts) y [`src/server/inventory/freshness.ts`](../src/server/inventory/freshness.ts)).
@@ -60,12 +60,14 @@ El DDL idempotente y validado se encuentra en [`scripts/staging/bootstrap.sql`](
 
 ## 4. Secuencia Exacta de Despliegue (Cuando Tengamos Acceso a Railway)
 
+> **Nota:** este paso solo prepara los scripts/fixtures. La rama `staging` **no se empuja ni se despliega** en este momento; el deploy en Railway se realiza recién cuando el entorno esté confirmado (Paso C).
+
 ### Paso A — Crear recursos aislados en Railway (environment `staging`)
 1. Crear `kioskeroapp-staging-db` (PostgreSQL).
 2. Obtener la `DATABASE_PUBLIC_URL` temporal de `kioskeroapp-staging-db` (solo para inicializar desde CLI).
 
 ### Paso B — Inicializar Bootstrap + Migraciones + Seed Sintético en `kioskeroapp-staging-db`
-Desde la raíz del repo (`c:\Renderbyte\Monica`, rama `staging`):
+Desde la raíz del repo (`C:\renderbyte\kioskeroappweb`, rama `staging`):
 
 ```powershell
 $env:STAGING_DATABASE_URL="<PUBLIC_URL_DE_STAGING_DB>"
@@ -78,14 +80,16 @@ npm run staging:init
 
 Esto ejecuta secuencialmente:
 1. `--phase=bootstrap`: crea las 5 tablas externas, inserta `organizations (id=1)` marcado `[STAGING SYNTHETIC]` y `sources` activas (`staging_deposito`, `staging_centro`, `staging_jardin`).
-2. `--phase=migrate`: aplica `001_orders.sql` hasta `019_article_history_cutoffs.sql` en orden estricto dentro de `renderbyte_schema_migrations`.
-3. `--phase=seed`: inserta de forma 100% idempotente los 28 artículos sintéticos (`1001`–`1028`), stock por sucursal, movimientos semanales (`VT`/`IN`/`AJUS` + fila edge no numérica), proveedores (`50350`, `50100`, `50200`, `50400`), reglas de suministro, ejemplos de stock base/pedidos pendientes y usuarios QA con password `scrypt`.
-4. `--phase=verify`: valida conteos, integridad de migraciones (`19/19`), `0` productos fuera de `staging_%` y `0` credenciales reales en `whatsapp_baileys_session`.
+2. `--phase=migrate`: descubre y aplica `001_orders.sql` hasta `024_article_replenishment_overrides.sql` en orden estricto dentro de `renderbyte_schema_migrations`.
+3. `--phase=seed`: inserta de forma 100% idempotente los 34 artículos sintéticos (`1001`–`1034`), stock por sucursal, movimientos semanales (`VT`/`IN`/`AJUS` + fila edge no numérica + historial de 104 semanas para `1033`), proveedores (`50350`, `50100`, `50200`, `50400`), reglas de suministro, ejemplos de stock base/pedidos pendientes, overrides de reposición (`1030`/`1032`), dos pedidos activos de Centro al mismo proveedor `50350` en la misma semana (QA-051) y usuarios QA con password `scrypt`.
+
+   *Re-ejecutar el seed refresca las fechas relativas:* los movimientos (vía `ON CONFLICT (external_key) DO UPDATE` sobre `fedepo`) y los pedidos activos (vía `UPDATE` de `planning_date`/`status`/`completed_at`) se re-anclan al día/semana de la corrida, así que los fixtures "recientes" y "de la semana actual" no envejecen entre ejecuciones. Los items de los pedidos activos también se restauran (cantidades sugeridas/aprobadas/preparadas/despachadas/recibidas vía `ON CONFLICT (order_id, article_id) DO UPDATE`), de modo que recepciones o preparaciones hechas durante smoke tests no contaminen el siguiente seed ni el descuento de pendientes (QA-049).
+4. `--phase=verify`: valida conteos, integridad de migraciones (`24/24`), `0` productos fuera de `staging_%`, ausencia del índice `orders_internal_replenishment_period_unique` (migración 023), fixtures de override y `0` credenciales reales en `whatsapp_baileys_session`.
 
 ### Paso C — Desplegar servicio Web `kioskeroapp-staging`
 1. Conectar al repo `Joel010999/kioskeroappweb`, rama **`staging`**.
 2. Cargar las variables de entorno de la Sección 2 (`DATABASE_URL` apuntando a `kioskeroapp-staging-db`).
-3. Ejecutar deploy. `railway.toml` correrá `npm run db:migrate` (verificando que `001`..`019` ya están aplicadas) e iniciará Next.js (`npm run start`).
+3. Ejecutar deploy. `railway.toml` correrá `npm run db:migrate` (verificando que `001`..`024` ya están aplicadas) e iniciará Next.js (`npm run start`).
 
 ---
 
@@ -101,7 +105,7 @@ Esto ejecuta secuencialmente:
 
 *Contraseña inicial sintética configurable vía `STAGING_TEST_PASSWORD` (por defecto `StagingQA!2026`).*
 
-### Catálogo Sintético Clave (Artículos `1001`–`1028`)
+### Catálogo Sintético Clave (Artículos `1001`–`1034`)
 
 | Artículo | Caso QA cubierto |
 | :---: | :--- |
@@ -116,20 +120,30 @@ Esto ejecuta secuencialmente:
 | `1025` | Stock negativo (`-2`) para probar alertas y hoja de stock negativo en Excel |
 | `1026` | Stock agotado (`0`) con ventas recientes |
 | `1027`–`1028` | Rubro `FIGURITAS` (`Clasificacion=017...`) |
+| `1029` | **QA-052**: `VIRTUAL` — no-mercadería excluida de reposición por regla del primer token |
+| `1030` | **QA-052**: `ENVIOS` — excluido por regla pero **re-incluido** por `article_replenishment_overrides` (`include_in_replenishment=true`) |
+| `1031` | **QA-052**: `CARGADOR P/AUTO` — primer token `CARGADOR` ≠ `CARGA`, debe seguir incluido (sin falso positivo) |
+| `1032` | **QA-052**: `SERVICIO ESPECIAL MANUAL` — excluido por override manual (`include_in_replenishment=false`) aunque la regla no lo atrape |
+| `1033` | **Demanda 2 años**: venta semanal de `7u` en semanas `7`–`104` atrás — sin venta en las últimas 6 semanas, señal estacional presente → `uses_two_year_history=true` y `weekly_demand=history_weekly_104` |
+| `1034` | **QA-050**: `base_stock=10` en Centro con demanda ~`1`/semana — el piso mínimo siempre manda (`target_stock=10`) |
 | `NO-NUM-TEST` | Fila en `stock_movements_raw` con `idarti` no numérico para verificar el filtro regex `^[0-9]+$` en PostgreSQL real |
 
 ---
 
 ## 6. Checklist de Validación Obligatoria en `staging` (Pre-Aprobación a `main`)
 
-1. **Migraciones:** verificar `renderbyte_schema_migrations` (`001`..`019`), FKs, índices y ausencia de errores en logs de `preDeployCommand`.
+1. **Migraciones:** verificar `renderbyte_schema_migrations` (`001`..`024`), FKs, índices y ausencia de errores en logs de `preDeployCommand`. En particular, confirmar que `orders_internal_replenishment_period_unique` **no existe** (023) y que `article_replenishment_overrides` existe (024).
 2. **Autenticación y Permisos:** login con `centro@gmail.com`, `jardin@gmail.com` y `deposito@gmail.com`; confirmar rechazo `401/403` entre sucursales (`Centro` no edita `Jardín`, `Depósito` tiene alcance warehouse y rechazado en rutas exclusivas de PV si aplica).
 3. **Stock Base (`/base-stock` + `/api/base-stock`):**
    - Consultar Centro vs Jardín en `1004` (`12` vs `0`).
    - Configurar un nuevo artículo con valor positivo, luego `0` explícito, editar preservando `notes`, y eliminar configuración verificando retorno a `null` (sin configuración).
 4. **Reposición Semanal (`/replenishment` + `/api/replenishment/weekly`):**
    - Verificar que `1002` aparece en catálogo completo/proveedor `50350` y `1003` se excluye salvo filtro inactivos.
-   - Confirmar en `1007` que Centro descuenta solo su pedido pendiente (`5u`) y no las `4u` de Jardín, mientras `depot_committed` suma ambos si corresponden al depósito.
+   - **QA-049:** confirmar en `1007` que Centro descuenta solo su pedido pendiente (`5u`) y no las `4u` de Jardín, que `depot_committed` suma ambos si corresponden al depósito, y que `suggested_quantity = ceil(max(0, target_stock − max(0, stock_current) − pending_order_quantity))`.
+   - **QA-050:** en `1034`, `base_stock=10` actúa como piso — `target_stock=10` aunque la demanda calculada da un objetivo menor.
+   - **QA-051:** Centro tiene **dos pedidos internos activos** en la misma semana de planificación con `target_supplier='50350'` (solo posible sin el índice único eliminado en 023); confirmar que ambos aparecen y que la sugerencia descuenta lo pendiente de ambos.
+   - **QA-052:** en `page_size=100`, `1029` (VIRTUAL) y `1032` (override=false) no aparecen; `1030` (ENVIOS, override=true) y `1031` (CARGADOR, no es CARGA) sí aparecen.
+   - **Demanda 2 años:** en `1033`, `uses_two_year_history=true` y `weekly_demand ≈ history_weekly_104` (promedio de las últimas 104 semanas) porque no vendió en 6 semanas pero hay señal estacional.
 5. **Cortes Históricos (`/api/history-cutoffs`):**
    - Verificar alerta `ORDER_SNAPSHOT_DIFF` para `1005` y **0 alertas** para `1006`.
    - Aplicar fecha de corte en `1005`, comprobar recalculo excluyendo ventas pre-corte, y limpiar corte al finalizar prueba.

@@ -103,6 +103,12 @@ export function validateStagingExecutionEnvironment(env = process.env, explicitU
  * - Presentation spacing equivalence 500ML vs 500 ML zero false positive (1006)
  * - Pending order subtraction isolated by branch (1007)
  * - >10 products across Rubros for WhatsApp pagination & Excel export (1008..1028)
+ * - QA-052 non-merchandise exclusion: VIRTUAL excluded by rule (1029),
+ *   ENVIOS re-included via override=true (1030), CARGADOR not a false positive (1031),
+ *   service excluded via override=false (1032)
+ * - Two-year history demand variant: no sales in last 6 weeks but seasonal
+ *   signal + 104-week average (1033)
+ * - QA-050 base stock floor over low demand (1034)
  */
 export function buildSyntheticProducts() {
   const catalog = [
@@ -386,12 +392,111 @@ export function buildSyntheticProducts() {
     },
   ];
 
-  return [...catalog, ...otherItems];
+  // QA fixtures for non-merchandise exclusion (QA-052), two-year history demand
+  // (variant validada por backtest lorenzo-two-years) and base stock floor (QA-050)
+  const qaFixtures = [
+    {
+      articleId: 1029,
+      description: "VIRTUAL",
+      brand: "STAGING_QA",
+      supplierCode: "50200",
+      classificationCode: "0414343",
+      rubro: "SERVICIOS",
+      bulto: "1",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 0,
+      stockCentro: 0,
+      stockJardin: 0,
+    },
+    {
+      articleId: 1030,
+      description: "ENVIOS",
+      brand: "STAGING_QA",
+      supplierCode: "50200",
+      classificationCode: "0414343",
+      rubro: "SERVICIOS",
+      bulto: "1",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 0,
+      stockCentro: 0,
+      stockJardin: 0,
+    },
+    {
+      articleId: 1031,
+      description: "CARGADOR P/AUTO STAGING",
+      brand: "STAGING_QA",
+      supplierCode: "50200",
+      classificationCode: "034002",
+      rubro: "VARIOS",
+      bulto: "6",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 12,
+      stockCentro: 1,
+      stockJardin: 1,
+    },
+    {
+      articleId: 1032,
+      description: "SERVICIO ESPECIAL MANUAL STAGING",
+      brand: "STAGING_QA",
+      supplierCode: "50200",
+      classificationCode: "0414344",
+      rubro: "SERVICIOS",
+      bulto: "1",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 0,
+      stockCentro: 0,
+      stockJardin: 0,
+    },
+    {
+      articleId: 1033,
+      description: "PAN DULCE ESTACIONAL DOS ANOS",
+      brand: "STAGING_QA",
+      supplierCode: "50350",
+      classificationCode: "011004",
+      rubro: "ALMACEN",
+      bulto: "6",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 30,
+      stockCentro: 0,
+      stockJardin: 0,
+    },
+    {
+      articleId: 1034,
+      description: "PRODUCTO BASE STOCK FLOOR",
+      brand: "STAGING_QA",
+      supplierCode: "50350",
+      classificationCode: "011005",
+      rubro: "ALMACEN",
+      bulto: "6",
+      unitMeasure: "UN",
+      estado: "1",
+      stopti: "",
+      stockDepot: 20,
+      stockCentro: 0,
+      stockJardin: 0,
+    },
+  ];
+
+  return [...catalog, ...otherItems, ...qaFixtures];
 }
 
 /**
  * Generates deterministic synthetic sales (VT), depot entries (IN/HOJD),
  * adjustments (AJUS), and 1 non-numeric edge row to exercise SQL regex guards.
+ * Article 1033 gets one weekly Centro sale of 7 units for each week 7..104:
+ * zero sales in the last 6 weeks, seasonal signal ~52 weeks ago, and a positive
+ * 104-week average — the fixture for the two-year history demand variant.
+ * Article 1034 keeps a minimal steady profile (1/branch/week) for QA-050.
  */
 export function buildSyntheticMovements(referenceDate = new Date()) {
   const movements = [];
@@ -421,6 +526,7 @@ export function buildSyntheticMovements(referenceDate = new Date()) {
     { articleId: 1025, qtyCentro: 7, qtyJardin: 2 },
     { articleId: 1026, qtyCentro: 6, qtyJardin: 2 },
     { articleId: 1028, qtyCentro: 12, qtyJardin: 8 },
+    { articleId: 1034, qtyCentro: 1, qtyJardin: 1 }, // QA-050: demanda mínima, el piso lo pone base_stock=10
   ];
 
   for (const profile of demandProfiles) {
@@ -449,6 +555,25 @@ export function buildSyntheticMovements(referenceDate = new Date()) {
         externalKey: `stg-vt-j-${profile.articleId}-w${week}`,
       });
     }
+  }
+
+  // Two-year history fixture (1033): weekly TICK sale of 7u on Centro for every
+  // week from 7 to 104 weeks ago. Guarantees cur_sum=0 (nothing in the last 6
+  // weeks), seasonal_weekly>0 (sales land in the same forward weeks of last
+  // year, ~49-52 weeks ago) and history_weekly_104>0.
+  for (let week = 7; week <= 104; week++) {
+    const daysAgo = week * 7;
+    movements.push({
+      branchId: 2,
+      sourceId: STAGING_SOURCES[2],
+      idarti: "1033",
+      fedepo: isoDay(daysAgo),
+      tipomov: "VT",
+      cantidad: 7,
+      codcom: "TICK",
+      numero: `STG-C-1033-W${week}`,
+      externalKey: `stg-vt-c-1033-w${week}`,
+    });
   }
 
   // Reused code 1005: high old sales (pre-cutoff 45..70 days ago) + low recent sales (5 & 12 days ago)

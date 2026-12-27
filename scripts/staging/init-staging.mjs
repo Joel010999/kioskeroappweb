@@ -104,7 +104,7 @@ async function runBootstrap(client) {
 }
 
 async function runMigrations(client) {
-  console.log("[2/4] Verificando y aplicando migraciones 001..019 en orden estricto...");
+  console.log("[2/4] Verificando y aplicando todas las migraciones SQL disponibles en orden estricto...");
   const files = (await readdir(MIGRATIONS_DIR))
     .filter((name) => name.endsWith(".sql"))
     .sort((a, b) => a.localeCompare(b, "en"));
@@ -239,12 +239,25 @@ async function runSeed(client, env) {
       }
     }
 
-    // 5. Upsert synthetic stock_movements_raw idempotently
+    // 5. Upsert synthetic stock_movements_raw idempotently.
+    // DO UPDATE (no DO NOTHING): las fechas sintéticas son relativas al día de la
+    // corrida (semanas 1..104 atrás), así que re-sembrar debe re-anclar fedepo al
+    // día actual o los fixtures "recientes" envejecen entre ejecuciones.
     for (const mv of movements) {
       await client.query(
         `INSERT INTO stock_movements_raw (organization_id, source_id, branch_id, idarti, fedepo, tipomov, cantidad, codcom, numero, received_at, external_key)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10)
-         ON CONFLICT (external_key) DO NOTHING`,
+         ON CONFLICT (external_key) DO UPDATE
+         SET organization_id = EXCLUDED.organization_id,
+             source_id = EXCLUDED.source_id,
+             branch_id = EXCLUDED.branch_id,
+             idarti = EXCLUDED.idarti,
+             fedepo = EXCLUDED.fedepo,
+             tipomov = EXCLUDED.tipomov,
+             cantidad = EXCLUDED.cantidad,
+             codcom = EXCLUDED.codcom,
+             numero = EXCLUDED.numero,
+             received_at = now()`,
         [
           STAGING_ORG_ID,
           mv.sourceId,
@@ -312,13 +325,30 @@ async function runSeed(client, env) {
       ON CONFLICT (organization_id, branch_id, article_id) DO NOTHING
     `, [STAGING_ORG_ID]);
 
-    // 8. Seed initial independent branch_product_base_stock QA examples (Centro=12, Jardín=0 explicit on 1004)
+    // 8. Seed independent branch_product_base_stock QA examples (Centro=12, Jardín=0
+    // explicit on 1004, QA-050 floor Centro=10 on 1034). DO UPDATE restores the
+    // expected values on re-seed if a live test changed them.
     await client.query(
       `INSERT INTO branch_product_base_stock (organization_id, branch_id, article_id, base_stock, notes, updated_by_user_id)
        VALUES
          ($1, 2, 1004, 12, 'QA Staging: base stock Centro independiente de Jardín y de Stopti=18', 'staging-seed'),
-         ($1, 3, 1004, 0, 'QA Staging: cero explícito en Jardín', 'staging-seed')
-       ON CONFLICT (organization_id, branch_id, article_id) DO NOTHING`,
+         ($1, 3, 1004, 0, 'QA Staging: cero explícito en Jardín', 'staging-seed'),
+         ($1, 2, 1034, 10, 'QA Staging: piso mínimo QA-050 — demanda baja, objetivo siempre >= 10', 'staging-seed')
+       ON CONFLICT (organization_id, branch_id, article_id) DO UPDATE
+       SET base_stock = EXCLUDED.base_stock,
+           notes = EXCLUDED.notes,
+           updated_at = now()`,
+      [STAGING_ORG_ID]
+    );
+
+    // 8b. QA-052 overrides: excepciones manuales a la exclusión de no-mercadería
+    // (migración 024). 1030 "ENVIOS" se re-incluye; 1032 se excluye aunque la
+    // regla del primer token no lo atrape.
+    await client.query(
+      `INSERT INTO article_replenishment_overrides (organization_id, article_id, include_in_replenishment, note)
+       VALUES ($1,1030,true,'QA Staging: excepción que reincluye ENVIOS'),
+              ($1,1032,false,'QA Staging: exclusión manual de servicio')
+       ON CONFLICT (organization_id, article_id) DO UPDATE SET include_in_replenishment=EXCLUDED.include_in_replenishment,note=EXCLUDED.note,updated_at=now()`,
       [STAGING_ORG_ID]
     );
 
@@ -347,8 +377,8 @@ async function runSeed(client, env) {
 
     // Active pending order on Centro (branch 2) -> tests branch-scoped pending subtraction & depot committed
     const pendingCentroRes = await client.query(
-      `INSERT INTO orders (organization_id, source_id, branch_id, status, order_type, origin_branch_id, destination_branch_id, planning_date, idempotency_key, confirmed_at, notes, created_by, confirmed_by)
-       VALUES ($1, $2, 2, 'IN_PREPARATION', 'INTERNAL_REPLENISHMENT', 2, 1, date_trunc('week', CURRENT_DATE)::date, 'staging-seed-pending-centro-1007', now() - interval '1 day', 'QA Staging: pedido pendiente Centro art 1007', 'staging-seed', 'staging-seed')
+      `INSERT INTO orders (organization_id, source_id, branch_id, status, order_type, origin_branch_id, destination_branch_id, planning_date, idempotency_key, confirmed_at, notes, created_by, confirmed_by, target_supplier)
+       VALUES ($1, $2, 2, 'IN_PREPARATION', 'INTERNAL_REPLENISHMENT', 2, 1, date_trunc('week', CURRENT_DATE)::date, 'staging-seed-pending-centro-1007', now() - interval '1 day', 'QA Staging: pedido pendiente Centro art 1007', 'staging-seed', 'staging-seed', '50350')
        ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
        RETURNING id`,
       [STAGING_ORG_ID, STAGING_SOURCES[2]]
@@ -357,11 +387,86 @@ async function runSeed(client, env) {
       await client.query("SELECT id FROM orders WHERE idempotency_key = 'staging-seed-pending-centro-1007'")
     ).rows[0]?.id;
     if (pendingCentroId) {
+      // QA-051: el pedido queda etiquetado con su proveedor también al re-seed
+      // (ON CONFLICT DO NOTHING no actualiza columnas en la segunda corrida), y
+      // se re-ancla a la semana actual + estado activo para que los fixtures no
+      // envejezcan entre ejecuciones.
       await client.query(
-        `INSERT INTO order_items (order_id, article_id, product_name_snapshot, suggested_quantity, requested_quantity, approved_quantity, prepared_quantity, stock_at_creation, stock_target_at_creation, confidence_at_creation, status_at_creation)
-         VALUES ($1, 1007, 'PAPAS FRITAS STAGING 90G', 5, 5, 5, 0, 2, 10, 'SEMANAL', 'REPLENISH')
-         ON CONFLICT (order_id, article_id) DO NOTHING`,
+        `UPDATE orders
+         SET target_supplier = '50350',
+             planning_date = date_trunc('week', CURRENT_DATE)::date,
+             status = 'IN_PREPARATION',
+             confirmed_at = now() - interval '1 day',
+             completed_at = NULL,
+             updated_at = now()
+         WHERE id = $1`,
         [pendingCentroId]
+      );
+      // el item también se restaura: recepciones/preparaciones de smoke tests no
+      // deben contaminar el siguiente seed ni el descuento de pendientes (QA-049)
+      await client.query(
+        `INSERT INTO order_items (order_id, article_id, product_name_snapshot, suggested_quantity, requested_quantity, approved_quantity, prepared_quantity, dispatched_quantity, received_quantity, stock_at_creation, stock_target_at_creation, confidence_at_creation, status_at_creation)
+         VALUES ($1, 1007, 'PAPAS FRITAS STAGING 90G', 5, 5, 5, 0, 0, 0, 2, 10, 'SEMANAL', 'REPLENISH')
+         ON CONFLICT (order_id, article_id) DO UPDATE
+         SET product_name_snapshot = EXCLUDED.product_name_snapshot,
+             suggested_quantity = EXCLUDED.suggested_quantity,
+             requested_quantity = EXCLUDED.requested_quantity,
+             approved_quantity = EXCLUDED.approved_quantity,
+             prepared_quantity = EXCLUDED.prepared_quantity,
+             dispatched_quantity = EXCLUDED.dispatched_quantity,
+             received_quantity = EXCLUDED.received_quantity,
+             stock_at_creation = EXCLUDED.stock_at_creation,
+             stock_target_at_creation = EXCLUDED.stock_target_at_creation,
+             confidence_at_creation = EXCLUDED.confidence_at_creation,
+             status_at_creation = EXCLUDED.status_at_creation,
+             updated_at = now()`,
+        [pendingCentroId]
+      );
+    }
+
+    // QA-051: segundo pedido activo en Centro, misma semana de planificación y mismo
+    // proveedor 50350. Válido solo porque la migración 023 eliminó la unicidad por
+    // proveedor/semana; si el índice existiera, este INSERT fallaría y la seed abortaría.
+    const secondCentroRes = await client.query(
+      `INSERT INTO orders (organization_id, source_id, branch_id, status, order_type, origin_branch_id, destination_branch_id, planning_date, idempotency_key, confirmed_at, notes, created_by, confirmed_by, target_supplier)
+       VALUES ($1, $2, 2, 'CONFIRMED', 'INTERNAL_REPLENISHMENT', 2, 1, date_trunc('week', CURRENT_DATE)::date, 'staging-seed-second-centro-50350', now() - interval '1 day', 'QA Staging: segundo pedido semanal Centro mismo proveedor 50350 (QA-051)', 'staging-seed', 'staging-seed', '50350')
+       ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [STAGING_ORG_ID, STAGING_SOURCES[2]]
+    );
+    const secondCentroId = secondCentroRes.rows[0]?.id ?? (
+      await client.query("SELECT id FROM orders WHERE idempotency_key = 'staging-seed-second-centro-50350'")
+    ).rows[0]?.id;
+    if (secondCentroId) {
+      // re-seed: re-anclar a la semana actual y estado activo (mismo criterio que pendingCentro)
+      await client.query(
+        `UPDATE orders
+         SET target_supplier = '50350',
+             planning_date = date_trunc('week', CURRENT_DATE)::date,
+             status = 'CONFIRMED',
+             confirmed_at = now() - interval '1 day',
+             completed_at = NULL,
+             updated_at = now()
+         WHERE id = $1`,
+        [secondCentroId]
+      );
+      await client.query(
+        `INSERT INTO order_items (order_id, article_id, product_name_snapshot, suggested_quantity, requested_quantity, approved_quantity, prepared_quantity, dispatched_quantity, received_quantity, stock_at_creation, stock_target_at_creation, confidence_at_creation, status_at_creation)
+         VALUES ($1, 1001, 'ALFAJOR STAGING DULCE X 50G', 2, 2, 2, 0, 0, 0, 10, 30, 'SEMANAL', 'REPLENISH')
+         ON CONFLICT (order_id, article_id) DO UPDATE
+         SET product_name_snapshot = EXCLUDED.product_name_snapshot,
+             suggested_quantity = EXCLUDED.suggested_quantity,
+             requested_quantity = EXCLUDED.requested_quantity,
+             approved_quantity = EXCLUDED.approved_quantity,
+             prepared_quantity = EXCLUDED.prepared_quantity,
+             dispatched_quantity = EXCLUDED.dispatched_quantity,
+             received_quantity = EXCLUDED.received_quantity,
+             stock_at_creation = EXCLUDED.stock_at_creation,
+             stock_target_at_creation = EXCLUDED.stock_target_at_creation,
+             confidence_at_creation = EXCLUDED.confidence_at_creation,
+             status_at_creation = EXCLUDED.status_at_creation,
+             updated_at = now()`,
+        [secondCentroId]
       );
     }
 
@@ -377,10 +482,34 @@ async function runSeed(client, env) {
       await client.query("SELECT id FROM orders WHERE idempotency_key = 'staging-seed-pending-jardin-1007'")
     ).rows[0]?.id;
     if (pendingJardinId) {
+      // re-seed: re-anclar a la semana actual y estado activo para que el fixture
+      // de pendientes aislados por sucursal no envejezca entre ejecuciones
       await client.query(
-        `INSERT INTO order_items (order_id, article_id, product_name_snapshot, suggested_quantity, requested_quantity, stock_at_creation, stock_target_at_creation, confidence_at_creation, status_at_creation)
-         VALUES ($1, 1007, 'PAPAS FRITAS STAGING 90G', 4, 4, 1, 8, 'SEMANAL', 'REPLENISH')
-         ON CONFLICT (order_id, article_id) DO NOTHING`,
+        `UPDATE orders
+         SET planning_date = date_trunc('week', CURRENT_DATE)::date,
+             status = 'CONFIRMED',
+             confirmed_at = now() - interval '1 day',
+             completed_at = NULL,
+             updated_at = now()
+         WHERE id = $1`,
+        [pendingJardinId]
+      );
+      await client.query(
+        `INSERT INTO order_items (order_id, article_id, product_name_snapshot, suggested_quantity, requested_quantity, approved_quantity, prepared_quantity, dispatched_quantity, received_quantity, stock_at_creation, stock_target_at_creation, confidence_at_creation, status_at_creation)
+         VALUES ($1, 1007, 'PAPAS FRITAS STAGING 90G', 4, 4, 4, 0, 0, 0, 1, 8, 'SEMANAL', 'REPLENISH')
+         ON CONFLICT (order_id, article_id) DO UPDATE
+         SET product_name_snapshot = EXCLUDED.product_name_snapshot,
+             suggested_quantity = EXCLUDED.suggested_quantity,
+             requested_quantity = EXCLUDED.requested_quantity,
+             approved_quantity = EXCLUDED.approved_quantity,
+             prepared_quantity = EXCLUDED.prepared_quantity,
+             dispatched_quantity = EXCLUDED.dispatched_quantity,
+             received_quantity = EXCLUDED.received_quantity,
+             stock_at_creation = EXCLUDED.stock_at_creation,
+             stock_target_at_creation = EXCLUDED.stock_target_at_creation,
+             confidence_at_creation = EXCLUDED.confidence_at_creation,
+             status_at_creation = EXCLUDED.status_at_creation,
+             updated_at = now()`,
         [pendingJardinId]
       );
     }
@@ -431,7 +560,23 @@ async function runVerify(client) {
       (SELECT COUNT(*)::int FROM suppliers WHERE organization_id = $1 AND external_code = '50350') AS supplier_50350,
       (SELECT COUNT(*)::int FROM branch_product_base_stock WHERE organization_id = $1) AS base_stock_rows,
       (SELECT COUNT(*)::int FROM orders WHERE organization_id = $1) AS order_rows,
-      (SELECT COUNT(*)::int FROM whatsapp_baileys_session WHERE key_id = 'creds') AS live_wa_creds
+      (SELECT COUNT(*)::int FROM whatsapp_baileys_session WHERE key_id = 'creds') AS live_wa_creds,
+      (SELECT COUNT(*)::int FROM article_replenishment_overrides WHERE organization_id = $1) AS override_rows,
+      (SELECT include_in_replenishment FROM article_replenishment_overrides WHERE organization_id = $1 AND article_id = 1030) AS override_1030,
+      (SELECT include_in_replenishment FROM article_replenishment_overrides WHERE organization_id = $1 AND article_id = 1032) AS override_1032,
+      (SELECT COUNT(*)::int FROM orders
+        WHERE organization_id = $1
+          AND order_type = 'INTERNAL_REPLENISHMENT'
+          AND status NOT IN ('CANCELLED', 'COMPLETED')
+          AND origin_branch_id = 2
+          AND planning_date = date_trunc('week', CURRENT_DATE)::date
+          AND target_supplier = '50350') AS active_centro_50350_orders,
+      to_regclass('orders_internal_replenishment_period_unique') AS period_unique_index,
+      (SELECT COUNT(*)::int FROM stock_movements_raw WHERE organization_id = $1 AND idarti = '1033') AS mv_1033_rows,
+      (SELECT COUNT(*)::int FROM stock_movements_raw
+        WHERE organization_id = $1 AND idarti = '1033'
+          AND fedepo >= (CURRENT_DATE - interval '42 days')::text) AS mv_1033_recent,
+      (SELECT base_stock::float FROM branch_product_base_stock WHERE organization_id = $1 AND branch_id = 2 AND article_id = 1034) AS base_stock_1034
   `, [STAGING_ORG_ID]);
 
   const c = counts.rows[0];
@@ -441,8 +586,33 @@ async function runVerify(client) {
   if (c.active_sources !== 3) throw new Error(`Expected 3 active staging sources, got ${c.active_sources}`);
   if (c.active_users < 3) throw new Error(`Expected >= 3 provisioned users, got ${c.active_users}`);
   if (c.non_staging_products !== 0) throw new Error(`Detected ${c.non_staging_products} non-staging products`);
+  if (c.distinct_products !== 34) throw new Error(`Expected 34 distinct synthetic products (1001..1034), got ${c.distinct_products}`);
   if (c.supplier_50350 !== 1) throw new Error("Expected synthetic supplier 50350 to exist");
   if (c.live_wa_creds !== 0) throw new Error("Staging must NOT contain live WhatsApp Baileys credentials");
+  // QA-052: exactamente los dos fixtures de override (1030 re-incluido, 1032 excluido)
+  if (c.override_rows !== 2 || c.override_1030 !== true || c.override_1032 !== false) {
+    throw new Error(
+      `Expected article_replenishment_overrides to hold exactly fixtures 1030=true and 1032=false, got rows=${c.override_rows}, 1030=${c.override_1030}, 1032=${c.override_1032}`
+    );
+  }
+  // QA-051: dos pedidos internos activos de Centro en la semana con target_supplier=50350
+  if (c.active_centro_50350_orders < 2) {
+    throw new Error(`Expected >=2 active Centro internal orders this week with target_supplier='50350', got ${c.active_centro_50350_orders}`);
+  }
+  if (c.period_unique_index !== null) {
+    throw new Error("Expected migration 023 applied: index orders_internal_replenishment_period_unique must NOT exist");
+  }
+  // Variante 2 años: 98 movimientos semanales de 1033 (semanas 7..104), ninguno reciente
+  if (c.mv_1033_rows !== 98) {
+    throw new Error(`Expected 98 weekly sales movements for art. 1033 (weeks 7..104), got ${c.mv_1033_rows}`);
+  }
+  if (c.mv_1033_recent !== 0) {
+    throw new Error(`Expected 0 movements for art. 1033 within the last 42 days, got ${c.mv_1033_recent}`);
+  }
+  // QA-050: piso de stock base en 1034
+  if (c.base_stock_1034 !== 10) {
+    throw new Error(`Expected base_stock=10 for art. 1034 in Centro (QA-050 floor), got ${c.base_stock_1034}`);
+  }
 
   console.log("      VERIFICACION OK: Entorno de staging sintético consistente, aislado y listo para pruebas.");
 }
