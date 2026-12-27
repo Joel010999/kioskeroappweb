@@ -16,6 +16,19 @@ describe("parsePeriod", () => {
   it("rejects reversed periods", () => {
     expect(() => parsePeriod(new URLSearchParams({ from: "2026-08-02", to: "2026-08-01" }))).toThrow(RequestValidationError);
   });
+
+  it("allows a 366-day period (QA-042)", () => {
+    // 2024 es bisiesto: 01-01 → 12-31 inclusive son exactamente 366 días.
+    const period = parsePeriod(new URLSearchParams({ from: "2024-01-01", to: "2024-12-31" }));
+    expect(period.from).toBe("2024-01-01");
+    expect(period.to).toBe("2024-12-31");
+  });
+
+  it("rejects periods longer than 366 days (QA-042)", () => {
+    // 2024-01-01 → 2025-01-01 son 367 días: justo por encima del límite.
+    expect(() => parsePeriod(new URLSearchParams({ from: "2024-01-01", to: "2025-01-01" }))).toThrow("period cannot exceed 366 days.");
+    expect(() => parsePeriod(new URLSearchParams({ from: "1826-01-01", to: "2026-01-01" }))).toThrow("period cannot exceed 366 days.");
+  });
 });
 
 describe("request filters", () => {

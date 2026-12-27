@@ -4,8 +4,10 @@ import type { WeeklyReplenishmentItem } from "@/server/analytics/weekly-replenis
 import type { SupplyMode } from "@/server/supply/branch-supply-rules";
 import { depotArticleIds } from "@/server/supply/branch-supply-rules";
 import {
+  canCancelOrder,
+  canConfirmOrder,
   canDispatchOrder,
-  canModifyOrder,
+  canEditOriginOrder,
   canPrepareOrder,
   canReceiveOrder,
   canViewOrder,
@@ -450,13 +452,16 @@ class IsolatedOperationalFixture {
     }
 
     if (statement.startsWith("UPDATE order_items SET")) {
-      if (statement.startsWith("UPDATE order_items SET approved_quantity=requested_quantity")) {
+      if (
+        statement.startsWith(
+          "UPDATE order_items SET approved_quantity=COALESCE(approved_quantity,requested_quantity)",
+        )
+      ) {
         const [orderId] = values as [number];
         for (const item of this.itemsFor(orderId)) {
-          if (item.approvedQuantity === null) {
+          if (item.approvedQuantity === null)
             item.approvedQuantity = item.requestedQuantity;
-            item.preparedQuantity = item.requestedQuantity;
-          }
+          if (item.preparedQuantity === null) item.preparedQuantity = 0;
         }
         return rows([]);
       }
@@ -739,6 +744,64 @@ describe("isolated operational replenishment flow", () => {
     expect(item.receivedQuantity).toBeNull();
   });
 
+  it("QA-021: starts preparation with prepared_quantity at zero instead of requested", async () => {
+    const fixture = setupFixture();
+    const created = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
+    const order = fixture.order(created.id);
+    const [item] = fixture.itemsFor(order.id);
+    await changeStatus(
+      warehouseScope,
+      order.id,
+      "IN_PREPARATION",
+      WAREHOUSE_ACTOR,
+    );
+
+    // QA-021: al iniciar la preparación lo aprobado arranca en lo pedido pero lo
+    // preparado arranca en 0 — el depósito declara lo que realmente preparó.
+    expect(item.approvedQuantity).toBe(90);
+    expect(item.preparedQuantity).toBe(0);
+
+    // Con preparado=0 el pedido no está listo para despacho: el máximo despachable es 0.
+    await expect(
+      fulfillOrder(
+        warehouseScope,
+        order.id,
+        "dispatched_quantity",
+        [{ itemId: item.id, quantity: 90 }],
+        WAREHOUSE_ACTOR,
+      ),
+    ).rejects.toThrow("dispatched_quantity must be between 0 and 0");
+
+    // Lo aprobado puede bajar mientras no quede por debajo de lo ya preparado.
+    await updateOperationalQuantity(
+      warehouseScope,
+      order.id,
+      item.id,
+      "prepared_quantity",
+      30,
+      WAREHOUSE_ACTOR,
+    );
+    await expect(
+      updateOperationalQuantity(
+        warehouseScope,
+        order.id,
+        item.id,
+        "approved_quantity",
+        29,
+        WAREHOUSE_ACTOR,
+      ),
+    ).rejects.toThrow("approved_quantity cannot be below the prepared quantity");
+    await updateOperationalQuantity(
+      warehouseScope,
+      order.id,
+      item.id,
+      "approved_quantity",
+      30,
+      WAREHOUSE_ACTOR,
+    );
+    expect(item.approvedQuantity).toBe(30);
+  });
+
   it("creates an internal order only for the DEPOT rule and keeps rules scoped per PV", async () => {
     const fixture = setupFixture();
 
@@ -838,7 +901,16 @@ describe("isolated operational replenishment flow", () => {
     };
 
     expect(canViewOrder(pv1, pv1Order)).toBe(true);
-    expect(canModifyOrder(pv2, pv1Order)).toBe(false);
+    expect(canEditOriginOrder(pv1, pv1Order)).toBe(true);
+    expect(canConfirmOrder(pv1, pv1Order)).toBe(true);
+    expect(canCancelOrder(pv1, pv1Order)).toBe(true);
+    expect(canEditOriginOrder(pv2, pv1Order)).toBe(false);
+    expect(canConfirmOrder(pv2, pv1Order)).toBe(false);
+    expect(canCancelOrder(pv2, pv1Order)).toBe(false);
+    expect(canViewOrder(warehouse, pv1Order)).toBe(true);
+    expect(canEditOriginOrder(warehouse, pv1Order)).toBe(false);
+    expect(canConfirmOrder(warehouse, pv1Order)).toBe(false);
+    expect(canCancelOrder(warehouse, pv1Order)).toBe(false);
     expect(canPrepareOrder(pv1, pv1Order)).toBe(false);
     expect(canDispatchOrder(pv1, pv1Order)).toBe(false);
     expect(canPrepareOrder(warehouse, pv1Order)).toBe(true);

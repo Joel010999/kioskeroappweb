@@ -80,6 +80,7 @@ export function parsePeriod(searchParams: URLSearchParams): Period {
   if (fromDate > toDate) throw new RequestValidationError("from must be on or before to.");
 
   const days = Math.round((toDate.getTime() - fromDate.getTime()) / 86_400_000) + 1;
+  if (days > 366) throw new RequestValidationError("period cannot exceed 366 days.");
   return {
     from: fromValue,
     to: toValue,

@@ -1,3 +1,13 @@
+# Actualizaciones — cierre QA (primera tanda)
+
+Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **No están desplegadas** en ningún ambiente todavía.
+
+- **QA-021 — preparación sin prellenar**: al iniciar la preparación, `prepared_quantity` arranca en 0 (antes se copiaba lo pedido) — el depósito declara lo que realmente preparó; `approved_quantity` sí arranca en lo pedido como punto de partida.
+- **QA-022 — permisos granulares por local**: solo el punto de venta origen puede editar notas/ítems, confirmar y cancelar sus pedidos (`canEditOriginOrder`/`canConfirmOrder`/`canCancelOrder`). El depósito puede verlos, prepararlos y despacharlos, pero ya no puede modificarlos ni cancelarlos (antes `canModifyOrder` delegaba en `canViewOrder`).
+- **QA-033 — login robusto**: un error de red muestra mensaje en vez de quedar colgado en silencio, el estado "Ingresando..." siempre se libera (finally), y tras el éxito se respeta `returnTo` solo si es un path local (`/...`, nunca `//externo`) con default `/dashboard`.
+- **QA-026/038 — unidades continuas y presentación**: la clasificación continua cubre todos los alias (`KG/KILO/KILOS/L/LT/LTS/LITRO/LITROS/ML/MILILITRO/MILILITROS`) tras `UPPER(btrim)` y nunca aplica CEIL. El bulto con coma decimal ("12,0") se parsea; bulto > 1 sigue siendo Bulto, y bulto = 1 en un continuo conserva Kg/Litro/Mililitro en vez de forzar "Unidad".
+- **QA-042 — rango máximo de período**: `parsePeriod` rechaza rangos de más de 366 días (`period cannot exceed 366 days.`).
+
 # Actualizaciones — tanda de seguridad (CSRF, organización del bot, rol ADMIN)
 
 Cambios de seguridad implementados en la rama `desarrollo`. **No están desplegados** en ningún ambiente todavía.

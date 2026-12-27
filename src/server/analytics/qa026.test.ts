@@ -74,9 +74,23 @@ describe("QA-026: fechas interanuales, kilogramos y notas de crédito", () => {
       expect(sql).toContain("btrim(p.payload->>'UnidadMedida')");
     });
 
-    it("la comparación de unidades continuas aplica UPPER(btrim(...))", async () => {
+    it("la comparación de unidades continuas aplica UPPER(btrim(...)) con todos los alias", async () => {
       const sql = await captureWeeklySql();
-      expect(sql).toContain("UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LITRO', 'LITROS')");
+      expect(sql).toContain("UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LT', 'LTS', 'LITRO', 'LITROS', 'ML', 'MILILITRO', 'MILILITROS')");
+    });
+
+    it("las unidades continuas no pasan por CEIL en la sugerencia (QA-038)", async () => {
+      const sql = await captureWeeklySql();
+      // La rama continua de is_discrete conserva el decimal crudo; solo la discreta ceilea.
+      expect(sql).toMatch(/WHEN is_discrete THEN CEIL\(GREATEST\(0, target_stock_calc/);
+      expect(sql).toMatch(/ELSE GREATEST\(0, target_stock_calc - GREATEST\(0, stock_current\) - pending_order_quantity\) END AS suggested_quantity/);
+    });
+
+    it("una unidad discreta no listada sigue redondeándose (no hay falsa continua)", async () => {
+      const sql = await captureWeeklySql();
+      // 'UN'/'UNIDAD' no aparecen en la lista continua → is_discrete=true → CEIL.
+      expect(sql).not.toContain("'UN', 'UNIDAD')");
+      expect(sql).not.toMatch(/IN \([^)]*'UN'[^)]*\) THEN false/);
     });
   });
 

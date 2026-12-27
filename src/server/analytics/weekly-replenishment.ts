@@ -518,7 +518,8 @@ function buildWeeklyReplenishmentQuery(params: {
         COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode,
         -- QA-026: btrim defensivo — Alegón envía 'KG ' con espacios trailing, que antes no
         -- coincidía con 'KG' y el artículo continuo terminaba redondeado a entero (CEIL).
-        CASE WHEN UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LITRO', 'LITROS') THEN false ELSE true END AS is_discrete
+        -- QA-038: alias completos de unidades continuas (LT/LTS y mililitros incluidos).
+        CASE WHEN UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LT', 'LTS', 'LITRO', 'LITROS', 'ML', 'MILILITRO', 'MILILITROS') THEN false ELSE true END AS is_discrete
       FROM catalog_products p
       LEFT JOIN metrics m ON m.article_id = p.article_id
       LEFT JOIN stock_pv sp ON sp.article_id = p.article_id

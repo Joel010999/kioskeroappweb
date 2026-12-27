@@ -1,0 +1,66 @@
+# Matriz de cierre de auditoría QA-001..QA-052
+
+Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada ficha con el código desplegado después de las migraciones 021–026. `CERRADO` exige implementación y evidencia automatizada o live; `PARCIAL` conserva al menos una causa original; `ABIERTO` todavía reproduce el diseño defectuoso en el código actual.
+
+| QA | Estado | Evidencia o pendiente actual |
+|---|---|---|
+| 001 | CERRADO | El endpoint web de pairing fue eliminado; devuelve 404. Vinculación solo por infraestructura. |
+| 002 | PARCIAL | Página y API exigen `WAREHOUSE_OPERATOR`; la carga manual aún escribe snapshots que no alimentan el stock vivo y conserva texto operativo engañoso. |
+| 003 | CERRADO | Logout revoca todas las sesiones mediante `session_invalidated_at` e `iat`. |
+| 004 | CERRADO | El remitente se autoriza antes de descargar/transcribir audio; test `qa004-audio-auth`. |
+| 005 | CERRADO | Pedidos usan organización de sesión; bot exige `DASHBOARD_ORGANIZATION_ID` sin fallback. |
+| 006 | CERRADO | Se permiten múltiples pedidos, incluso al mismo proveedor/semana; idempotencia por intento. |
+| 007 | CERRADO | Confirmación usa dataset completo y exportación recupera todas las páginas. |
+| 008 | CERRADO | Señal estacional evita `NO_DEMAND`; variante selectiva de 104 semanas validada por backtest. |
+| 009 | CERRADO | Semanas previas al corte histórico no se rellenan con cero. |
+| 010 | CERRADO | Round-trip conserva cantidades e ignora `TOTAL/TOTALES`. |
+| 011 | CERRADO | Importación rechaza inexistentes, inactivos y proveedor directo incorrecto. |
+| 012 | CERRADO | Casts protegidos para `idarti`/`fedepo` y pruebas de datos sucios. |
+| 013 | ABIERTO | `/orders/suggestions` y `/workspaces` siguen activos aunque son flujos legacy divergentes. |
+| 014 | CERRADO | Orden, paginación, `SIN RUBRO` y período del fallback corregidos y probados. |
+| 015 | PARCIAL | Hay límite por IP, pero está en memoria y se reinicia por proceso/deploy; falta persistencia PostgreSQL compartida. |
+| 016 | CERRADO | Idempotencia se valida con scope de organización/sucursal y locks de confirmación. |
+| 017 | CERRADO | Next actualizado, SheetJS parcheado vendorado; `npm audit` informa 0 vulnerabilidades. |
+| 018 | PARCIAL | Headers y CSRF same-origin están activos; PostgreSQL aún usa `rejectUnauthorized:false`. |
+| 019 | CERRADO | Páginas redirigen sesión inválida; APIs responden 401. |
+| 020 | CERRADO | Se resuelve el ID interno antes de mutaciones aunque la URL use `order_number`. |
+| 021 | CERRADO | `IN_PREPARATION` inicializa aprobado desde solicitado y preparado en cero; regresión operacional impide despacho prematuro. |
+| 022 | CERRADO | Editar/confirmar/cancelar exige PV de origen; preparar/despachar exige Depósito y recibir exige PV de origen. |
+| 023 | CERRADO | Logout visible y con tamaño táctil en mobile/tablet. |
+| 024 | CERRADO | CSS de tablas acotado y `/supply-rules` sin overflow confirmado en staging. |
+| 025 | PARCIAL | Pedido inexistente ya muestra error; falta recertificar edición vacía/onBlur y preservación de Despachado. |
+| 026 | CERRADO | 364 días, NC y unidades continuas `KG/KILO/L/LT/LTS/ML` están cubiertas; no aplican `CEIL` y la UI limita a dos decimales. |
+| 027 | ABIERTO | El motor legacy `/api/orders/suggestions` continúa expuesto y divergente del motor semanal. |
+| 028 | PARCIAL | Backend acepta sucursal autorizada y algunas pantallas listan membresías; falta recertificar UI multi-sucursal completa. No se requiere rol global. |
+| 029 | CERRADO | Parsing estricto, miles/bultos, post-cancelación, autenticación y límites de archivo están cubiertos. |
+| 030 | CERRADO | Paginación, stock negativo, articleId, frescura y enrutamiento del bot tienen regresiones específicas. |
+| 031 | PARCIAL | Baileys agrupa lecturas; siguen faltando lock global del runner, unicidad de source activo y revisión de migraciones históricas. |
+| 032 | PARCIAL | Parte de integridad/activos fue corregida; siguen sin `statement_timeout` y exportación web usa `Promise.all` sin cota. |
+| 033 | CERRADO | Login valida `returnTo` local, maneja error de red y libera loading en `finally`. |
+| 034 | ABIERTO | Persisten estados falsos, cancelación sin confirmación y varias inconsistencias del detalle de pedidos/base stock. |
+| 035 | ABIERTO | `%`, `_` y `\` siguen actuando como comodines en dashboard, stock base, supply rules y reposición. |
+| 036 | PARCIAL | Template exige sesión y dependencias fueron saneadas; faltan sanitización Excel uniforme, JSON 400 uniforme, ocultar email y timing homogéneo. |
+| 037 | PARCIAL | Pendientes descuentan y filtran tipo; faltan exposición de comprometido de Depósito y correcciones del detector de cortes. |
+| 038 | PARCIAL | `Bulto=1`, coma decimal y aliases Kg/Litro/Mililitro están corregidos; catálogo de proveedores sigue hardcodeado. |
+| 039 | PARCIAL | Excel incluye “Revisión Manual”; faltan paridad de fechas/totales y limpieza de estado del modal. |
+| 040 | PARCIAL | Varias consultas del bot fueron corregidas; siguen pendientes cola por remitente, cache acotada y recertificación de comandos documentados. |
+| 041 | ABIERTO | Texto interno sigue visible, acciones no aplican filtros y quedan casos de fecha/sucursal hardcodeados. |
+| 042 | PARCIAL | `parsePeriod` limita a 366 días; faltan optimizaciones SQL/N+1 documentadas. |
+| 043 | CERRADO | Confirmación usa advisory lock y token estable por apertura del modal. |
+| 044 | CERRADO | Backtest usa cobertura real de 20 días; dos años se aplican solo al caso estacional ganador. |
+| 045 | ABIERTO | Persisten tests estructurales/mocks y falta E2E real de los controles críticos. |
+| 046 | CERRADO | Template Excel requiere sesión y scope autorizado. |
+| 047 | ABIERTO | Código legacy y documentación histórica obsoleta siguen presentes; falta revisar script de provisión. |
+| 048 | PARCIAL | Navegación mobile corregida; quedan targets táctiles, nombres de archivo y fechas hardcodeadas. |
+| 049 | CERRADO | Pedidos pendientes descuentan por estado, remanente y sucursal. |
+| 050 | CERRADO | `base_stock` es piso `MAX(demanda, base_stock)`; cero significa piso cero, no “no pedir”. |
+| 051 | PARCIAL | Múltiples pedidos y duplicados Excel están cerrados; cancelar `IN_PREPARATION` sigue sin definición/implementación. |
+| 052 | PARCIAL | No-mercadería y overrides cerrados; módulos legacy siguen activos. Excel de revisión manual ya existe. |
+
+## Conteo inicial
+
+- `CERRADO`: 29
+- `PARCIAL`: 15
+- `ABIERTO`: 8
+
+El conteo es una línea base de trabajo, no una certificación final. Cada fila parcial/abierta debe pasar a cerrado con prueba automatizada y, cuando sea una interacción, evidencia de navegador en staging.

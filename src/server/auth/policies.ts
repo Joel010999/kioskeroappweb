@@ -14,7 +14,9 @@ export function canViewOrder(context: AuthorizationContext, order: AuthorizedOrd
   if (!belongsToOrganization(context, order)) return false;
   return (order.originBranchId !== null && membership(context, order.originBranchId, "PV_OPERATOR")) || (order.destinationBranchId !== null && membership(context, order.destinationBranchId, "WAREHOUSE_OPERATOR"));
 }
-export function canModifyOrder(context: AuthorizationContext, order: AuthorizedOrder) { return canViewOrder(context, order); }
+export function canEditOriginOrder(context: AuthorizationContext, order: AuthorizedOrder) { return belongsToOrganization(context, order) && order.originBranchId !== null && membership(context, order.originBranchId, "PV_OPERATOR"); }
+export function canCancelOrder(context: AuthorizationContext, order: AuthorizedOrder) { return canEditOriginOrder(context, order); }
+export function canConfirmOrder(context: AuthorizationContext, order: AuthorizedOrder) { return canEditOriginOrder(context, order); }
 export function canConfirmReplenishment(context: AuthorizationContext, originBranchId: number) { return membership(context, originBranchId, "PV_OPERATOR"); }
 // QA-002: el stock del depósito solo lo puede cargar un operador del depósito (sucursal 1),
 // nunca un operador de punto de venta — antes cualquier usuario autenticado podía sobrescribirlo.

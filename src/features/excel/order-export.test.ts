@@ -176,7 +176,7 @@ describe("Excel Export Module", () => {
       expect(firstRow[0]).toBe(502);
       expect(firstRow[2]).toBe("ALMACEN");
       expect(firstRow[3]).toBe("-"); // Null supplier rendered as -
-      expect(firstRow[4]).toBe("Unidad");
+      expect(firstRow[4]).toBe("Kg"); // QA-038: unidad continua conserva su presentación con bulto=1
       expect(firstRow[5]).toBe(2.5); // Preserves decimals in Stock Jardín
       expect(firstRow[6]).toBe(15.5); // Stock Depósito
       expect(firstRow[7]).toBe(5);
