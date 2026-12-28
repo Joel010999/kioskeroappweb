@@ -64,3 +64,15 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 - `ABIERTO`: 6
 
 El conteo es una línea base de trabajo, no una certificación final. Cada fila parcial/abierta debe pasar a cerrado con prueba automatizada y, cuando sea una interacción, evidencia de navegador en staging.
+
+## Recertificación de navegador real (staging `d2f92d7`, 2026-12-28)
+
+Recorrido E2E en navegador real (Orca/Chromium, headless y desktop) contra staging:
+
+- Login con `returnTo=/base-stock` redirige correctamente tras autenticarse.
+- Dashboard móvil 375px: sin overflow, filtro de atención aplica búsqueda por artículo, selector de depósito dinámico.
+- Reposición: búsqueda `%` es literal en navegador real (0 resultados, request `search=%25`); menú de exportación ofrece pedido completo por todas las páginas; Excel descargado verificado: 16/16 filas, 253 unidades, encabezado `Solicitada`, estacional con sugerencia 19, piso de stock base 10.
+- `/orders/999999` muestra error con enlace de retorno (no skeleton eterno); detalle de pedido real carga correctamente.
+- Bandeja de depósito renderiza para usuario Depósito con navegación específica de rol.
+- Defecto encontrado y corregido en la recertificación: chips de filtros de `/supply-rules` no envolvían (`flex-wrap:nowrap` heredado) y desbordaban ~150px en 375px. Fix `d2f92d7` verificado en vivo: `flex-wrap:wrap`, ancho 295/375px.
+- Overflow horizontal medido en 375px sin desborde en `/dashboard`, `/replenishment`, `/base-stock`, `/orders`.
