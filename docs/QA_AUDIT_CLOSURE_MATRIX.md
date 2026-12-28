@@ -28,7 +28,7 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 022 | CERRADO | Editar/confirmar/cancelar exige PV de origen; preparar/despachar exige Depósito y recibir exige PV de origen. |
 | 023 | CERRADO | Logout visible y con tamaño táctil en mobile/tablet. |
 | 024 | CERRADO | CSS de tablas acotado y `/supply-rules` sin overflow confirmado en staging. |
-| 025 | PARCIAL | Pedido inexistente ya muestra error; falta recertificar edición vacía/onBlur y preservación de Despachado. |
+| 025 | CERRADO | Pedido inexistente muestra error con retorno; inputs operativos ahora editan localmente y persisten solo en blur descartando valores ante error (QA-034). APIs de pedidos responden 401 sin sesión (antes 500) — verificado en staging live. |
 | 026 | CERRADO | 364 días, NC y unidades continuas `KG/KILO/L/LT/LTS/ML` están cubiertas; no aplican `CEIL` y la UI limita a dos decimales. |
 | 027 | PARCIAL | Endpoint y UI legacy eliminados; el modal de importación ahora valida contra `/api/catalog/article`. Resta decidir el uso interno residual de `getSuggestions` (demand.ts) en `createOrder`/`addItem` del repositorio de pedidos — decisión funcional separada documentada. |
 | 028 | PARCIAL | Backend acepta sucursal autorizada y algunas pantallas listan membresías; falta recertificar UI multi-sucursal completa. No se requiere rol global. |
@@ -50,12 +50,12 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 044 | CERRADO | Backtest usa cobertura real de 20 días; dos años se aplican solo al caso estacional ganador. |
 | 045 | ABIERTO | Persisten tests estructurales/mocks y falta E2E real de los controles críticos. |
 | 046 | CERRADO | Template Excel requiere sesión y scope autorizado. |
-| 047 | ABIERTO | Código legacy y documentación histórica obsoleta siguen presentes; falta revisar script de provisión. |
+| 047 | PARCIAL | Código legacy retirado (workspaces/suggestions) y `provision-user.mjs` endurecido con organización explícita. Resta limpieza editorial de documentación histórica en ACTUALIZACIONES.md — no afecta operación. |
 | 048 | CERRADO | Navegación y targets táctiles corregidos; filenames seguros, meses bisiestos y día de planificación derivados del calendario. |
 | 049 | CERRADO | Pedidos pendientes descuentan por estado, remanente y sucursal. |
 | 050 | CERRADO | `base_stock` es piso `MAX(demanda, base_stock)`; cero significa piso cero, no “no pedir”. |
 | 051 | PARCIAL | Múltiples pedidos y duplicados Excel están cerrados; cancelar `IN_PREPARATION` sigue sin definición/implementación. |
-| 052 | PARCIAL | No-mercadería y overrides cerrados; módulos legacy siguen activos. Excel de revisión manual ya existe. |
+| 052 | CERRADO | No-mercadería y overrides cerrados; módulos legacy `/orders/suggestions` y `/workspaces` eliminados del build. Excel de revisión manual existe. |
 
 ## Conteo inicial
 
