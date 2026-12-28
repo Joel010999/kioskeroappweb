@@ -250,14 +250,30 @@ function buildWeeklyReplenishmentQuery(params: {
         )
       GROUP BY oi.article_id
     ), depot_committed AS (
+      -- QA-037: stock comprometido por pedidos de OTRAS sucursales. Se excluye
+      -- la sucursal consultada porque sus pendientes ya se muestran como
+      -- pending_order_quantity y descuentan la sugerencia (QA-049). Como el
+      -- despacho no descuenta automáticamente el saldo de depósito, los
+      -- despachados siguen comprometiendo ese saldo hasta la recepción del PV.
       SELECT oi.article_id,
-        SUM(GREATEST(0, COALESCE(oi.approved_quantity, oi.requested_quantity))) AS committed_qty
+        SUM(
+          CASE
+            WHEN o.status IN ('DISPATCHED', 'PARTIALLY_RECEIVED') THEN
+              GREATEST(
+                0,
+                COALESCE(oi.dispatched_quantity, oi.prepared_quantity, oi.approved_quantity, oi.requested_quantity) - COALESCE(oi.received_quantity, 0)
+              )
+            ELSE
+              GREATEST(0, COALESCE(oi.approved_quantity, oi.requested_quantity))
+          END
+        ) AS committed_qty
       FROM order_items oi
       JOIN orders o ON o.id = oi.order_id
       WHERE o.organization_id = $2
         AND o.destination_branch_id = ${DEPOT_BRANCH_ID}
+        AND COALESCE(o.origin_branch_id, o.branch_id) <> $4
         AND oi.article_id IN (SELECT cp.article_id FROM catalog_products cp)
-        AND o.status IN ('CONFIRMED', 'RECEIVED_BY_WAREHOUSE', 'IN_PREPARATION', 'PARTIALLY_PREPARED', 'PREPARED')
+        AND o.status IN ('CONFIRMED', 'RECEIVED_BY_WAREHOUSE', 'IN_PREPARATION', 'PARTIALLY_PREPARED', 'PREPARED', 'DISPATCHED', 'PARTIALLY_RECEIVED')
       GROUP BY oi.article_id
     )`
     : `, pending_orders AS (

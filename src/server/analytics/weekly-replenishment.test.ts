@@ -65,6 +65,10 @@ describe("getWeeklyReplenishment catalog completeness, cutoffs & 42P01 resilienc
     expect(sqlLog[0]).toContain("LEFT JOIN metrics m ON m.article_id = p.article_id");
     expect(sqlLog[0]).toContain("branch_product_history_cutoffs");
     expect(sqlLog[0]).toContain("COALESCE(o.origin_branch_id, o.branch_id) = $4");
+    // QA-037: el comprometido de depósito es de otras sucursales e incluye
+    // despachos aún no recibidos porque el saldo no se descuenta automáticamente.
+    expect(sqlLog[0]).toContain("COALESCE(o.origin_branch_id, o.branch_id) <> $4");
+    expect(sqlLog[0]).toContain("'DISPATCHED', 'PARTIALLY_RECEIVED'");
     expect(sqlLog[0]).not.toContain("o.dispatched_at");
     expect(sqlLog[0]).toContain("AND is_active = true");
     // QA-049: la sugerencia y el estado descuentan los pedidos pendientes (sin sumarlos al stock físico)

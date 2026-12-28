@@ -326,6 +326,18 @@ export function buildReplenishmentWorkbook(params: {
   ]);
 
   const ws = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(aoa));
+  // La pantalla formatea cantidades con es-AR y máximo 2 decimales. El Excel
+  // conserva el valor exacto pero usa el mismo redondeo visual para que los
+  // totales mostrados no difieran de lo que ve el operario.
+  const formatQuantityCell = (rowNumber: number, columnIndex: number) => {
+    const address = xlsx.utils.encode_cell({ r: rowNumber - 1, c: columnIndex });
+    const cell = ws[address];
+    if (cell && typeof cell.v === "number") cell.z = "0.##";
+  };
+  sortedItems.forEach((_, index) => {
+    for (const column of [5, 6, 7, 8]) formatQuantityCell(index + 5, column);
+  });
+  for (const column of [7, 8]) formatQuantityCell(aoa.length, column);
   ws["!cols"] = [
     { wch: 10 }, // Código
     { wch: 42 }, // Descripción

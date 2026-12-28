@@ -43,6 +43,7 @@ export function ExcelImportModal({
 
   const resetAndClose = () => {
     setStep("UPLOAD");
+    setDragActive(false);
     setSelectedFile(null);
     setPreviewData(null);
     setEditedItems([]);
@@ -52,6 +53,7 @@ export function ExcelImportModal({
     setConfirming(false);
     setCreatedOrder(null);
     setOrderNotes("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
     onClose();
   };
 
@@ -458,7 +460,7 @@ export function ExcelImportModal({
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem", marginTop: "0.5rem" }}>
-              <button type="button" className="order-secondary" onClick={onClose}>
+              <button type="button" className="order-secondary" onClick={resetAndClose}>
                 Cancelar
               </button>
             </div>

@@ -5,6 +5,7 @@ import { query, withTransaction } from "@/server/db/client";
 import { POST as previewHandler } from "@/app/api/orders/import-excel/preview/route";
 import { POST as confirmHandler } from "@/app/api/orders/import-excel/confirm/route";
 import { getAuthorizedContext, getAuthorizedScope } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
 import { canConfirmReplenishment } from "@/server/auth/policies";
 import { NextRequest } from "next/server";
 
@@ -16,6 +17,10 @@ vi.mock("@/server/db/client", () => ({
 vi.mock("@/server/auth/scope", () => ({
   getAuthorizedContext: vi.fn(),
   getAuthorizedScope: vi.fn(),
+}));
+
+vi.mock("@/server/auth/context", () => ({
+  getCurrentUser: vi.fn(),
 }));
 
 vi.mock("@/server/auth/policies", () => ({
@@ -306,6 +311,14 @@ describe("Integration: Ciclo Completo de Importación de Pedidos desde Excel", (
   });
 
   it("rechaza el flujo si el usuario no tiene permisos sobre la sucursal", async () => {
+    // La API usa getCurrentUser (401 sin sesión); getAuthorizedContext es solo
+    // para páginas. Acá hay sesión válida pero sin autorización sobre el local.
+    (getCurrentUser as any).mockResolvedValueOnce({
+      userId: 44,
+      organizationId: 1,
+      userActive: true,
+      memberships: [{ role: "PV_OPERATOR", branchId: 3, active: true }],
+    });
     (getAuthorizedContext as any).mockResolvedValueOnce({
       userId: 44,
       organizationId: 1,

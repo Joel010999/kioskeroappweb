@@ -25,6 +25,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - Forzar exclusión de uno no detectado: mismo insert con `false`.
   - Quitar la excepción (vuelve a la regla automática): `DELETE FROM article_replenishment_overrides WHERE organization_id = 1 AND article_id = 60028;`
 
+### Migraciones y scripts operativos
+- Las migraciones históricas ya aplicadas quedan congeladas aunque contengan operaciones destructivas o correctivas (`013`, `015`, `026` incluyen `DELETE`; varias reemplazan CHECK constraints). No se editan para adaptarlas: toda migración nueva debe ser aditiva y retrocompatible (crear con `IF NOT EXISTS`, agregar columnas nullable/con default seguro, backfill idempotente y constraints nuevos sin romper datos existentes).
+- `scripts/provision-user.mjs` no contiene credenciales hardcodeadas: pide la password por prompt oculto y exige `DATABASE_URL`. Uso correcto: `node scripts/provision-user.mjs <email> <organization_id>` (o `PROVISION_ORGANIZATION_ID`). Solo actualiza un usuario existente; si el email no matchea exactamente una fila, hace rollback y falla. No usarlo para crear membresías ni para cambiar organizaciones sin validar antes el usuario objetivo.
+
+### Performance SQL (QA-042)
+- Auditoría de endpoints calientes (`/api/replenishment/weekly`, `/api/dashboard`, `/api/base-stock`, `/api/orders`): las lecturas principales ya usan agregaciones, JOINs o CTEs; no se encontró un N+1 barato y seguro en un GET que justifique reescritura. Quedan como mejora futura los loops de escritura transaccional por ítem en creación/confirmación/despacho/recepción de pedidos: pueden batcharse con `unnest`/CTE, pero exigen tests de orden de eventos e idempotencia y no son un hot-path de lectura.
+
 ### Autenticación y autorización
 - `getAuthorizedContext` es SOLO para páginas: redirige a `/login` si la sesión es inválida. Las APIs deben usar `getCurrentUser` directamente (devuelve null → 401).
 - Logout invalida TODAS las sesiones del usuario (timestamp `session_invalidated_at`, comparado contra el `iat` del token).

@@ -77,6 +77,7 @@ type Item = {
   weekly_demand: number | null;
   base_stock?: number | null;
   pending_order_quantity?: number;
+  depot_committed_quantity?: number;
   history_cutoff_date?: string | null;
   target_stock: number | null;
   suggested_quantity: number | null;
@@ -119,6 +120,25 @@ export function normalizeSupplierCodes(
   return Array.from(set).sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
   );
+}
+
+function matchesSupplierFilter(
+  supplierCode: string | null | undefined,
+  supplierFilter: string,
+): boolean {
+  const code = supplierCode?.trim() ?? "";
+  if (
+    supplierFilter === "__SIN_PROVEEDOR__" ||
+    supplierFilter === "SIN_PROVEEDOR" ||
+    supplierFilter === "SIN PROVEEDOR"
+  ) {
+    return (
+      !code ||
+      code === "SIN PROVEEDOR" ||
+      code === "__SIN_PROVEEDOR__"
+    );
+  }
+  return code === supplierFilter.trim();
 }
 const statusLabel: Record<Status, string> = {
   SUGGESTION_AVAILABLE: "Sugerencia disponible",
@@ -246,6 +266,10 @@ export function ReplenishmentReviewClient({
   const [showRestoreAllModal, setShowRestoreAllModal] = useState(false);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportPreview, setExportPreview] = useState<PreparedSelection | null>(null);
+  const [exportPreviewLoading, setExportPreviewLoading] = useState(false);
+  const [exportPreviewError, setExportPreviewError] = useState<string | null>(null);
+  const exportPreviewVersion = useRef(0);
   const [reloadCounter, setReloadCounter] = useState(0);
 
   const [requested, setRequested] = useState<Record<string, number>>(() => {
@@ -582,14 +606,7 @@ export function ReplenishmentReviewClient({
         meta?.supplier_code ??
         data?.items.find((i) => i.article_id === sel.article_id)?.supplier_code ??
         null;
-      if (supplier === "__SIN_PROVEEDOR__") {
-        return (
-          !supCode ||
-          supCode === "SIN PROVEEDOR" ||
-          supCode === "__SIN_PROVEEDOR__"
-        );
-      }
-      return supCode?.trim() === supplier.trim();
+      return matchesSupplierFilter(supCode, supplier);
     });
   }, [globalSelections, supplier, itemRegistry, data]);
 
@@ -887,9 +904,41 @@ export function ReplenishmentReviewClient({
     });
   };
 
+  const closeExportModal = () => {
+    exportPreviewVersion.current += 1;
+    setShowExportModal(false);
+    setExportPreview(null);
+    setExportPreviewLoading(false);
+    setExportPreviewError(null);
+  };
+
+  const openExportModal = async () => {
+    const version = exportPreviewVersion.current + 1;
+    exportPreviewVersion.current = version;
+    setShowExportModal(true);
+    setExportPreview(null);
+    setExportPreviewError(null);
+    setExportPreviewLoading(true);
+    try {
+      const prepared = await fetchCompleteSelection(null);
+      if (exportPreviewVersion.current !== version) return;
+      setExportPreview(prepared);
+    } catch (cause) {
+      if (exportPreviewVersion.current !== version) return;
+      setExportPreviewError(
+        (cause as Error).message ||
+          "No pudimos calcular el pedido completo para exportar.",
+      );
+    } finally {
+      if (exportPreviewVersion.current === version)
+        setExportPreviewLoading(false);
+    }
+  };
+
   const closeConfirmModal = () => {
     setShowConfirmModal(false);
     setPreparedConfirmation(null);
+    setConfirmToken(null);
   };
 
   const openConfirmModal = async () => {
@@ -1110,11 +1159,17 @@ export function ReplenishmentReviewClient({
         });
       } else if (mode === "selected" || mode === "all_selected") {
         const isAll = mode === "all_selected" || !supplier;
-        const prepared = await fetchCompleteSelection(
-          mode === "all_selected" ? null : supplier || null,
-        );
+        const prepared = exportPreview ?? (await fetchCompleteSelection(null));
         const preparedRegistry = { ...itemRegistry, ...prepared.registry };
-        const exportList: ReplenishmentExportItem[] = prepared.selections
+        const exportSelections = isAll
+          ? prepared.selections
+          : prepared.selections.filter((selection) =>
+              matchesSupplierFilter(
+                preparedRegistry[selection.article_id]?.supplier_code,
+                supplier,
+              ),
+            );
+        const exportList: ReplenishmentExportItem[] = exportSelections
           .map((sel) => {
             const meta = preparedRegistry[sel.article_id];
             return {
@@ -1173,7 +1228,7 @@ export function ReplenishmentReviewClient({
             : `PEDIDO_COMPLETO_${cleanBranch}_${planningDate}.xlsx`,
         });
       }
-      setShowExportModal(false);
+      closeExportModal();
     } catch (err) {
       alert("Ocurrió un error al exportar a Excel: " + (err as Error).message);
     } finally {
@@ -1185,6 +1240,26 @@ export function ReplenishmentReviewClient({
   const confirmRegistry = preparedConfirmation
     ? { ...itemRegistry, ...preparedConfirmation.registry }
     : itemRegistry;
+  const exportPreviewRegistry = exportPreview
+    ? { ...itemRegistry, ...exportPreview.registry }
+    : itemRegistry;
+  const exportAllSelections = exportPreview?.selections ?? [];
+  const exportScopedSelections = supplier
+    ? exportAllSelections.filter((selection) =>
+        matchesSupplierFilter(
+          exportPreviewRegistry[selection.article_id]?.supplier_code,
+          supplier,
+        ),
+      )
+    : exportAllSelections;
+  const exportAllUnits = exportAllSelections.reduce(
+    (sum, item) => sum + item.requested_quantity,
+    0,
+  );
+  const exportScopedUnits = exportScopedSelections.reduce(
+    (sum, item) => sum + item.requested_quantity,
+    0,
+  );
 
   return (
     <main className="orders-shell replenishment-review-shell">
@@ -1350,7 +1425,7 @@ export function ReplenishmentReviewClient({
           <button
             type="button"
             className="order-export-btn"
-            onClick={() => setShowExportModal(true)}
+            onClick={() => void openExportModal()}
             title="Exportar productos del pedido a archivo Excel (.xlsx)"
           >
             Exportar a Excel
@@ -1784,6 +1859,14 @@ export function ReplenishmentReviewClient({
                         {item.stock_depot === null
                           ? "-"
                           : `${units.format(item.stock_depot)} u.`}
+                        {(item.depot_committed_quantity ?? 0) > 0 && (
+                          <small
+                            className="depot-committed-note"
+                            title="Unidades comprometidas por pedidos confirmados, en preparación o despachados de la otra sucursal. El despacho no descuenta automáticamente el saldo registrado del depósito."
+                          >
+                            {units.format(item.depot_committed_quantity ?? 0)} u. comprometidas
+                          </small>
+                        )}
                         {depotShort && (
                           <small className="depot-warning">
                             Stock depósito menor a sugerencia
@@ -1844,7 +1927,7 @@ export function ReplenishmentReviewClient({
       {showExportModal && (
         <div
           className="export-modal-backdrop"
-          onClick={() => !exporting && setShowExportModal(false)}
+          onClick={() => !exporting && closeExportModal()}
         >
           <div
             className="export-modal-card"
@@ -1860,13 +1943,23 @@ export function ReplenishmentReviewClient({
                 .xlsx:
               </p>
             </div>
+            {exportPreviewLoading && (
+              <p style={{ margin: "0 0 0.75rem", color: "#64748b", fontSize: "0.86rem" }}>
+                Calculando el pedido completo para que los totales coincidan con el archivo...
+              </p>
+            )}
+            {exportPreviewError && (
+              <p style={{ margin: "0 0 0.75rem", color: "#b91c1c", fontSize: "0.86rem" }}>
+                {exportPreviewError} Cerrá y volvé a abrir el exportador para reintentar.
+              </p>
+            )}
             <div className="export-modal-options">
               {supplier ? (
                 <>
                   <button
                     type="button"
                     className="export-option-btn"
-                    disabled={exporting}
+                    disabled={exporting || exportPreviewLoading || !exportPreview}
                     onClick={() => void handleExport("selected")}
                   >
                     <strong>
@@ -1880,17 +1973,9 @@ export function ReplenishmentReviewClient({
                     </strong>
                     <span>
                       Incluye los{" "}
-                      <strong>
-                        {activeOrderSelections.length} productos
-                      </strong>{" "}
+                      <strong>{exportScopedSelections.length} productos</strong>{" "}
                       de este proveedor marcados para depósito (
-                      {units.format(
-                        activeOrderSelections.reduce(
-                          (sum, item) => sum + item.requested_quantity,
-                          0,
-                        ),
-                      )}{" "}
-                      unidades totales).
+                      {units.format(exportScopedUnits)} unidades totales).
                     </span>
                   </button>
 
@@ -1906,26 +1991,26 @@ export function ReplenishmentReviewClient({
                         : "2. Exportar productos filtrados de esta vista"}
                     </strong>
                     <span>
-                      Exporta los{" "}
+                      Recorre hasta{" "}
                       <strong>
                         {data ? units.format(data.total) : 0} artículos
                       </strong>{" "}
-                      correspondientes a esta vista filtrada (Proveedor:{" "}
+                      de esta vista filtrada (Proveedor:{" "}
                       {supplier === "__SIN_PROVEEDOR__"
                         ? "Sin proveedor"
                         : supplier}
                       {rubro
                         ? `, Rubro: ${isSinRubro(rubro) ? "Sin rubro" : rubro}`
                         : ""}
-                      ), a lo largo de todas sus páginas, respetando tus
-                      cantidades solicitadas.
+                      ); el archivo incluye solo los seleccionados con cantidad
+                      mayor a 0, respetando tus cantidades solicitadas.
                     </span>
                   </button>
 
                   <button
                     type="button"
                     className="export-option-btn"
-                    disabled={exporting}
+                    disabled={exporting || exportPreviewLoading || !exportPreview}
                     onClick={() => void handleExport("all_selected")}
                   >
                     <strong>
@@ -1935,15 +2020,9 @@ export function ReplenishmentReviewClient({
                     </strong>
                     <span>
                       Incluye todos los{" "}
-                      <strong>{globalSelections.length} productos</strong>{" "}
-                      guardados en tu borrador (
-                      {units.format(
-                        globalSelections.reduce(
-                          (sum, item) => sum + item.requested_quantity,
-                          0,
-                        ),
-                      )}{" "}
-                      unidades totales de todos los proveedores).
+                      <strong>{exportAllSelections.length} productos</strong>{" "}
+                      del pedido completo calculado (
+                      {units.format(exportAllUnits)} unidades totales de todos los proveedores).
                     </span>
                   </button>
                 </>
@@ -1952,7 +2031,7 @@ export function ReplenishmentReviewClient({
                   <button
                     type="button"
                     className="export-option-btn"
-                    disabled={exporting}
+                    disabled={exporting || exportPreviewLoading || !exportPreview}
                     onClick={() => void handleExport("selected")}
                   >
                     <strong>
@@ -1962,15 +2041,10 @@ export function ReplenishmentReviewClient({
                     </strong>
                     <span>
                       Incluye todos los{" "}
-                      <strong>{globalSelections.length} productos</strong>{" "}
-                      marcados para depósito (
-                      {units.format(
-                        globalSelections.reduce(
-                          (sum, item) => sum + item.requested_quantity,
-                          0,
-                        ),
-                      )}{" "}
-                      unidades totales), sin importar el rubro o página actual.
+                      <strong>{exportAllSelections.length} productos</strong>{" "}
+                      del pedido completo calculado (
+                      {units.format(exportAllUnits)} unidades totales), sin
+                      importar el rubro o página actual.
                     </span>
                   </button>
 
@@ -1986,16 +2060,16 @@ export function ReplenishmentReviewClient({
                         : "2. Exportar productos filtrados de esta vista"}
                     </strong>
                     <span>
-                      Exporta los{" "}
+                      Recorre hasta{" "}
                       <strong>
                         {data ? units.format(data.total) : 0} artículos
                       </strong>{" "}
-                      correspondientes a esta vista filtrada
+                      de esta vista filtrada
                       {rubro
                         ? ` (Rubro: ${isSinRubro(rubro) ? "Sin rubro" : rubro})`
                         : ""}
-                      , a lo largo de todas sus páginas, respetando tus
-                      cantidades solicitadas y excluyendo los destildados.
+                      ; el archivo incluye solo los seleccionados con cantidad
+                      mayor a 0, respetando tus cantidades y excluyendo los destildados.
                     </span>
                   </button>
                 </>
@@ -2006,7 +2080,7 @@ export function ReplenishmentReviewClient({
                 type="button"
                 className="order-secondary"
                 disabled={exporting}
-                onClick={() => setShowExportModal(false)}
+                onClick={closeExportModal}
               >
                 Cancelar
               </button>

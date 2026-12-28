@@ -34,18 +34,18 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 028 | PARCIAL | Backend acepta sucursal autorizada y algunas pantallas listan membresías; falta recertificar UI multi-sucursal completa. No se requiere rol global. |
 | 029 | CERRADO | Parsing estricto, miles/bultos, post-cancelación, autenticación y límites de archivo están cubiertos. |
 | 030 | CERRADO | Paginación, stock negativo, articleId, frescura y enrutamiento del bot tienen regresiones específicas. |
-| 031 | PARCIAL | Baileys agrupa lecturas, el runner usa advisory lock y `sources` impide duplicados activos; queda documentar/sustituir el riesgo de migraciones históricas destructivas. |
+| 031 | CERRADO | Política de migraciones documentada en AGENTS.md: históricas congeladas, nuevas aditivas/retrocompatibles/idempotentes. `provision-user.mjs` endurecido: organización explícita obligatoria, error+rollback si el email no matchea exactamente una fila. |
 | 032 | CERRADO | Exportación limita concurrencia, PostgreSQL tiene `statement_timeout`, stock base valida catálogo, reglas incluyen artículos nuevos y Dashboard filtra activos. |
 | 033 | CERRADO | Login valida `returnTo` local, maneja error de red y libera loading en `finally`. |
-| 034 | ABIERTO | Persisten estados falsos, cancelación sin confirmación y varias inconsistencias del detalle de pedidos/base stock. |
+| 034 | CERRADO | UI de pedidos corregida: depósito ya no ve cancelar, cancelación PV pide confirmación con número/estado, stepper usa estados reales del backend (`RECEIVED_BY_WAREHOUSE`, `PARTIALLY_PREPARED`, `PREPARED`, `PARTIALLY_RECEIVED`), inputs operativos persisten solo en blur y descartan valores locales ante error, texto de stock depósito honesto. Acción confirmar pedido para borradores PV con explicación cuando no tiene ítems. |
 | 035 | CERRADO | `%`, `_` y el carácter de escape se tratan como texto literal en dashboard, demanda, stock base, reglas y reposición. |
 | 036 | CERRADO | JSON inválido responde 400, Excel y filenames se sanitizan, no se expone email y login ejecuta un scrypt uniforme. |
-| 037 | PARCIAL | Pendientes descuentan y filtran tipo; faltan exposición de comprometido de Depósito y correcciones del detector de cortes. |
+| 037 | CERRADO | `depot_committed_quantity` corregido: incluye CONFIRMED/IN_PREPARATION/PREPARED y DISPATCHED/PARTIALLY_RECEIVED por cantidad pendiente de recepción, excluye la sucursal consultada (evita duplicar QA-049). Expuesto en UI de reposición con tooltip explicativo. Assertions SQL fijan la semántica. |
 | 038 | PARCIAL | `Bulto=1`, coma decimal y aliases Kg/Litro/Mililitro están corregidos; catálogo de proveedores sigue hardcodeado. |
-| 039 | PARCIAL | Excel incluye “Revisión Manual”; faltan paridad de fechas/totales y limpieza de estado del modal. |
+| 039 | CERRADO | Exportación usa la misma preparación server-side para vista previa y archivo (contadores consistentes), filtrado `__SIN_PROVEEDOR__` con helper explícito, botones deshabilitados hasta tener preview, celdas numéricas con formato `0.##` (máx 2 decimales como la UI), modales de importación/confirmación limpian todo su estado al cerrar. |
 | 040 | PARCIAL | Varias consultas del bot fueron corregidas; siguen pendientes cola por remitente, cache acotada y recertificación de comandos documentados. |
 | 041 | CERRADO | Se quitó texto interno, acciones filtran por artículo, depósitos son dinámicos y limpiar una fecha no dispara un período inválido. |
-| 042 | PARCIAL | `parsePeriod` limita a 366 días; faltan optimizaciones SQL/N+1 documentadas. |
+| 042 | CERRADO | Auditados endpoints calientes: no hay N+1 de lectura barato/seguro — el motor usa CTEs y agregaciones. Loops de escritura por ítem están dentro de transacciones; conversión a unnest/CTE documentada como mejora futura en AGENTS.md. |
 | 043 | CERRADO | Confirmación usa advisory lock y token estable por apertura del modal. |
 | 044 | CERRADO | Backtest usa cobertura real de 20 días; dos años se aplican solo al caso estacional ganador. |
 | 045 | ABIERTO | Persisten tests estructurales/mocks y falta E2E real de los controles críticos. |
