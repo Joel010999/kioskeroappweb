@@ -1,3 +1,30 @@
+# Actualizaciones — cierre de auditoría (legacy y rate limiting persistente)
+
+Cambios implementados en la rama `desarrollo`. **No están desplegados** en ningún ambiente todavía.
+
+- **QA-013/QA-027 — retiro de flujos legacy divergentes**: se eliminaron `/orders/suggestions`, `/api/orders/suggestions`, `/workspaces`, `/api/workspaces` y el repositorio legacy de workspaces. La reposición vigente es `/replenishment` + `/orders` con el motor semanal. El parser del Excel de stock de depósito se conserva en `src/server/deposit/excel.ts` porque lo usa la carga vigente `/api/snapshots`; la generación Excel exclusiva de workspaces se eliminó. Para reasignar códigos manualmente al importar pedidos, el modal ahora usa el endpoint mínimo `GET /api/catalog/article`, que valida el artículo contra `products_raw` de la sucursal autorizada sin exponer sugerencias legacy.
+- **QA-015 — rate limiting de login persistente**: los intentos fallidos por IP se guardan en PostgreSQL (`auth_rate_limits`, migración `028_auth_rate_limits.sql`) en vez de memoria de proceso. El contador sobrevive deploys y es compartido si hay más de una instancia; la ventana sigue siendo 10 minutos y máximo 10 intentos. Cada registro limpia timestamps fuera de ventana en la misma transacción, sin job de mantenimiento. La migración 028 es obligatoria antes del deploy.
+
+# Actualizaciones — cierre QA (segunda tanda)
+
+Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **No están desplegadas** en ningún ambiente todavía.
+
+- **QA-031 — stock base valida catálogo**: `upsertBranchBaseStock` verifica que el artículo exista en `products_raw` de la sucursal (`is_present`) antes de guardar; si no existe responde "El artículo no existe en el catálogo de la sucursal."
+- **QA-032 — exportación y migraciones robustas**: la descarga completa de reposición trae las páginas en lotes de máximo 2 requests simultáneos; `migrate.mjs` toma un advisory lock de transacción para corridas concurrentes y el pool tiene `statement_timeout` de 30s; migración `027` agrega índice único de un solo source activo por sucursal; las reglas de abastecimiento listan todo el catálogo presente con LEFT JOIN (producto sin regla = UNDEFINED, y los conteos lo incluyen).
+- **QA-035 — comodines literales en búsquedas**: `%`, `_` y `!` del texto buscado se escapan (`escapeLikePattern` + `ILIKE ... ESCAPE '!'`) en dashboard, demanda, reposición semanal, stock base y reglas de abastecimiento — buscar "50%" ya no actúa como comodín.
+- **QA-036 — JSON, PII, Excel y timing de login**: todos los handlers parsean el body con `parseJsonObject` (JSON roto/array/null responde 400, no 500); los eventos de pedido ya no exponen el email del actor; las planillas exportadas sanitizan celdas que empiezan con `=`, `+`, `-`, `@` (anti formula-injection) y los nombres de archivo se sanea contra caracteres inválidos de Windows; el login siempre ejecuta una verificación scrypt (hash dummy para emails inexistentes) para no filtrar usuarios por tiempo de respuesta.
+- **QA-041/048 — dashboard y fechas**: se quita texto interno de "ampliación de API"; los botones de atención filtran el stock por el primer artículo de la señal (o quedan deshabilitados si no hay); el selector de depósito lista los depósitos reales (`available_depos`) en vez de hardcodear "2"; los meses por nombre calculan su último día por año (febrero 2028 → 29); vaciar un input de fecha conserva la fecha previa en vez de disparar un período vacío; la explicación de reposición usa el día de semana real de la fecha de planificación (no siempre "sábado"); y los controles táctiles auditados de stock base, reglas y navegación suben a 44px.
+
+# Actualizaciones — cierre QA (primera tanda)
+
+Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **Desplegadas y validadas en staging** (commit `e55fae0`); todavía **no están en producción**.
+
+- **QA-021 — preparación sin prellenar**: al iniciar la preparación, `prepared_quantity` arranca en 0 (antes se copiaba lo pedido) — el depósito declara lo que realmente preparó; `approved_quantity` sí arranca en lo pedido como punto de partida.
+- **QA-022 — permisos granulares por local**: solo el punto de venta origen puede editar notas/ítems, confirmar y cancelar sus pedidos (`canEditOriginOrder`/`canConfirmOrder`/`canCancelOrder`). El depósito puede verlos, prepararlos y despacharlos, pero ya no puede modificarlos ni cancelarlos (antes `canModifyOrder` delegaba en `canViewOrder`).
+- **QA-033 — login robusto**: un error de red muestra mensaje en vez de quedar colgado en silencio, el estado "Ingresando..." siempre se libera (finally), y tras el éxito se respeta `returnTo` solo si es un path local (`/...`, nunca `//externo`) con default `/dashboard`.
+- **QA-026/038 — unidades continuas y presentación**: la clasificación continua cubre todos los alias (`KG/KILO/KILOS/L/LT/LTS/LITRO/LITROS/ML/MILILITRO/MILILITROS`) tras `UPPER(btrim)` y nunca aplica CEIL. El bulto con coma decimal ("12,0") se parsea; bulto > 1 sigue siendo Bulto, y bulto = 1 en un continuo conserva Kg/Litro/Mililitro en vez de forzar "Unidad".
+- **QA-042 — rango máximo de período**: `parsePeriod` rechaza rangos de más de 366 días (`period cannot exceed 366 days.`).
+
 # Actualizaciones — tanda de seguridad (CSRF, organización del bot, rol ADMIN)
 
 Cambios de seguridad implementados en la rama `desarrollo`. **No están desplegados** en ningún ambiente todavía.

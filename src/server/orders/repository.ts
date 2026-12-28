@@ -9,7 +9,7 @@ import { resolveProductPresentation } from "@/server/catalog/presentations";
 
 type OrderRow = { id: string; order_number?: string | number | null; organization_id: number | null; source_id: string; branch_id: number; status: OrderStatus; created_by: string | null; created_at: string; updated_at: string; confirmed_by: string | null; confirmed_at: string | null; completed_at: string | null; notes: string; order_type: string; origin_branch_id: number | null; destination_branch_id: number | null; planning_date: string | null; target_supplier: string | null; item_count: string; requested_units: string; approved_units: string; prepared_units: string; dispatched_units: string; received_units: string };
 type ItemRow = { id: string; order_id: string; article_id: number; product_name_snapshot: string; suggested_quantity: string | null; requested_quantity: string; stock_at_creation: string; stock_target_at_creation: string | null; confidence_at_creation: string; status_at_creation: string; weekly_demand_at_creation: string | null; planning_date_at_creation: string | null; supplier_code_snapshot: string | null; classification_code_snapshot: string | null; unit_measure_snapshot: string | null; package_units_snapshot?: string | null; bulto_catalog?: string | null; stock_depot?: string | null; approved_quantity: string | null; prepared_quantity: string | null; dispatched_quantity: string | null; received_quantity: string | null; created_at: string; updated_at: string };
-type EventRow = { id: string; order_id: string; event_type: OrderEventType; user_id: string | null; actor_name: string | null; actor_email: string | null; metadata: Record<string, unknown>; created_at: string };
+type EventRow = { id: string; order_id: string; event_type: OrderEventType; user_id: string | null; actor_name: string | null; metadata: Record<string, unknown>; created_at: string };
 
 export type OrderItem = Omit<ItemRow, "id" | "order_id" | "suggested_quantity" | "requested_quantity" | "stock_at_creation" | "stock_target_at_creation" | "weekly_demand_at_creation" | "approved_quantity" | "prepared_quantity" | "dispatched_quantity" | "received_quantity" | "stock_depot"> & {
   id: number;
@@ -251,7 +251,7 @@ export async function getOrder(scope: Scope, orderId: number) {
        WHERE oi.order_id = $1`,
       [actualOrderId, scope.organizationId ?? null],
     ),
-    query<EventRow>("SELECT e.*, u.name AS actor_name, u.email AS actor_email FROM order_events e LEFT JOIN users u ON u.id::text=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at, e.id", [actualOrderId]),
+    query<EventRow>("SELECT e.*, u.name AS actor_name FROM order_events e LEFT JOIN users u ON u.id::text=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at, e.id", [actualOrderId]),
   ]);
   const mappedItems = items.rows.map(mapItem);
   mappedItems.sort(compareByRubroAndProduct);
@@ -298,7 +298,7 @@ export async function removeItem(scope: Scope, orderId: number, itemId: number, 
 
 export async function changeStatus(scope: Scope, orderId: number, next: OrderStatus, actorId?: string) {
   return withTransaction(async (client) => { const current = await lockScopedOrder(client, scope, orderId); const event = transitionEvent(current.status, next); if (!event) throw new RequestValidationError(`Transition from ${current.status} to ${next} is not allowed.`); if (next === "CONFIRMED") { const count = await client.query<{ count: string }>("SELECT COUNT(*) AS count FROM order_items WHERE order_id=$1", [orderId]); if (Number(count.rows[0].count) === 0) throw new RequestValidationError("An order needs at least one item before confirmation."); }
-    if (next === "IN_PREPARATION") { await client.query("UPDATE order_items SET approved_quantity=requested_quantity, prepared_quantity=requested_quantity WHERE order_id=$1 AND approved_quantity IS NULL", [orderId]); }
+    if (next === "IN_PREPARATION") { await client.query("UPDATE order_items SET approved_quantity=COALESCE(approved_quantity,requested_quantity), prepared_quantity=COALESCE(prepared_quantity,0) WHERE order_id=$1", [orderId]); }
     await client.query("UPDATE orders SET status=$1,updated_at=now(),confirmed_at=CASE WHEN $1='CONFIRMED' THEN now() ELSE confirmed_at END,confirmed_by=CASE WHEN $1='CONFIRMED' THEN $3 ELSE confirmed_by END,completed_at=CASE WHEN $1='COMPLETED' THEN now() ELSE completed_at END WHERE id=$2", [next, orderId, actorId ?? null]); await addEvent(client, orderId, event, {}, actorId); });
 }
 

@@ -9,6 +9,7 @@ const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: proc
 const client = await pool.connect();
 try {
   await client.query("BEGIN");
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('renderbyte_schema_migrations', 0))");
   await client.query("CREATE TABLE IF NOT EXISTS renderbyte_schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
   const applied = new Set((await client.query("SELECT version FROM renderbyte_schema_migrations")).rows.map((row) => row.version));
   for (const file of (await readdir(migrationsDirectory)).filter((name) => name.endsWith(".sql")).sort()) {

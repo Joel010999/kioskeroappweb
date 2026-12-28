@@ -6,7 +6,7 @@ import {
   detectOrderSnapshotMismatches,
   isUndefinedRelationError,
 } from "@/server/catalog/history-cutoffs";
-import { RequestValidationError } from "@/server/validation/request";
+import { escapeLikePattern, RequestValidationError } from "@/server/validation/request";
 
 export const baseStockConfigStates = [
   "ALL",
@@ -73,7 +73,7 @@ export async function listBranchBaseStock(
     scope.sourceId,
     scope.branchId,
     depotSourceId,
-    options.search ? `%${options.search}%` : null,
+    options.search ? `%${escapeLikePattern(options.search)}%` : null,
     options.limit,
     options.offset,
   ];
@@ -198,7 +198,7 @@ export async function listBranchBaseStock(
     )
     SELECT *, COUNT(*) OVER() AS total_rows
     FROM catalog
-    WHERE ($5::text IS NULL OR description ILIKE $5 OR article_id::text ILIKE $5 OR brand ILIKE $5 OR supplier_code ILIKE $5 OR rubro ILIKE $5)
+    WHERE ($5::text IS NULL OR description ILIKE $5 ESCAPE '!' OR article_id::text ILIKE $5 ESCAPE '!' OR brand ILIKE $5 ESCAPE '!' OR supplier_code ILIKE $5 ESCAPE '!' OR rubro ILIKE $5 ESCAPE '!')
       ${activeClause}
       ${rubroClause}
       ${supplierClause}
@@ -388,6 +388,18 @@ export async function upsertBranchBaseStock(
 }> {
   if (!Number.isSafeInteger(input.articleId) || input.articleId <= 0) {
     throw new RequestValidationError("article_id must be a positive integer.");
+  }
+
+  // QA-031: no crear ni borrar configuración de un artículo que no existe en el
+  // catálogo de la sucursal (un artículo inactivo sí es válido).
+  const catalogRow = await query(
+    `SELECT 1 FROM products_raw
+     WHERE organization_id = $1 AND source_id = $2 AND branch_id = $3 AND article_id = $4 AND is_present = true
+     LIMIT 1`,
+    [scope.organizationId, scope.sourceId, scope.branchId, input.articleId],
+  );
+  if (catalogRow.rows.length === 0) {
+    throw new RequestValidationError("El artículo no existe en el catálogo de la sucursal.");
   }
 
   try {

@@ -4,6 +4,11 @@ import { FormEvent, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 
+export function safeReturnTo(value: string | null): string {
+  if (value && value.startsWith("/") && !value.startsWith("//")) return value;
+  return "/dashboard";
+}
+
 export function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -12,9 +17,15 @@ export function LoginForm() {
   const [loading, setLoading] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLoading(true); setError(null);
-    const response = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
-    if (!response.ok) { setError("Email o contraseña incorrectos."); setLoading(false); return; }
-    router.replace("/dashboard"); router.refresh();
+    try {
+      const response = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
+      if (!response.ok) { setError("Email o contraseña incorrectos."); return; }
+      router.replace(safeReturnTo(new URLSearchParams(window.location.search).get("returnTo"))); router.refresh();
+    } catch {
+      setError("No se pudo conectar con el servidor. Revisá tu conexión e intentá de nuevo.");
+    } finally {
+      setLoading(false);
+    }
   }
   return (
     <main className="login-shell">

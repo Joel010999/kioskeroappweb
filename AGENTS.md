@@ -12,7 +12,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ### Dependencias
 - `xlsx` está vendorado en `vendor/xlsx-0.20.3.tgz` (SheetJS ya no publica en npm; la 0.18.5 de npm tenía CVEs sin fix). Para actualizarla: bajar el tarball nuevo de https://cdn.sheetjs.com a `vendor/` y ajustar la ruta en package.json.
-- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor), `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión), `025_platform_admin_role.sql` (transitoria, ya aplicada) y `026_remove_platform_admin_role.sql` (correctiva: elimina las membresías `ADMIN` y restaura el CHECK a solo `PV_OPERATOR`/`WAREHOUSE_OPERATOR` — el modelo de autorización es exclusivamente por local, no existe rol global).
+- Las migraciones SQL en `migrations/` se aplican manualmente. Antes de cada deploy verificar cuáles faltan en producción: `021_replenishment_by_supplier.sql`, `022_session_revocation.sql` (obligatoria: `getCurrentUser` lee `session_invalidated_at` en cada request), `023_multiple_orders_per_supplier_week.sql` (QA-051: elimina el índice único por semana/proveedor), `024_article_replenishment_overrides.sql` (QA-052: excepciones de exclusión), `025_platform_admin_role.sql` (transitoria, ya aplicada), `026_remove_platform_admin_role.sql` (correctiva: elimina las membresías `ADMIN` y restaura el CHECK a solo `PV_OPERATOR`/`WAREHOUSE_OPERATOR` — el modelo de autorización es exclusivamente por local, no existe rol global), `027_sources_active_uniqueness.sql` (índice único parcial: un solo source activo por organización+sucursal) y `028_auth_rate_limits.sql` (QA-015: rate limiting de login persistido; obligatoria porque `recordLoginAttempt`/`isRateLimited` leen y escriben `auth_rate_limits` en cada login).
 
 ### Reposición (reglas de negocio implementadas)
 - **QA-049**: los pedidos internos en tránsito (CONFIRMED, RECEIVED_BY_WAREHOUSE, IN_PREPARATION, PARTIALLY_PREPARED, PREPARED siempre; DISPATCHED/PARTIALLY_RECEIVED dentro de una ventana de 14 días como salvavidas ante recepciones nunca marcadas) descuentan de la sugerencia: `sugerido = max(0, objetivo − stock − en_camino)`. DISPATCHED descuenta solo el remanente no recibido.
@@ -25,13 +25,20 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   - Forzar exclusión de uno no detectado: mismo insert con `false`.
   - Quitar la excepción (vuelve a la regla automática): `DELETE FROM article_replenishment_overrides WHERE organization_id = 1 AND article_id = 60028;`
 
+### Migraciones y scripts operativos
+- Las migraciones históricas ya aplicadas quedan congeladas aunque contengan operaciones destructivas o correctivas (`013`, `015`, `026` incluyen `DELETE`; varias reemplazan CHECK constraints). No se editan para adaptarlas: toda migración nueva debe ser aditiva y retrocompatible (crear con `IF NOT EXISTS`, agregar columnas nullable/con default seguro, backfill idempotente y constraints nuevos sin romper datos existentes).
+- `scripts/provision-user.mjs` no contiene credenciales hardcodeadas: pide la password por prompt oculto y exige `DATABASE_URL`. Uso correcto: `node scripts/provision-user.mjs <email> <organization_id>` (o `PROVISION_ORGANIZATION_ID`). Solo actualiza un usuario existente; si el email no matchea exactamente una fila, hace rollback y falla. No usarlo para crear membresías ni para cambiar organizaciones sin validar antes el usuario objetivo.
+
+### Performance SQL (QA-042)
+- Auditoría de endpoints calientes (`/api/replenishment/weekly`, `/api/dashboard`, `/api/base-stock`, `/api/orders`): las lecturas principales ya usan agregaciones, JOINs o CTEs; no se encontró un N+1 barato y seguro en un GET que justifique reescritura. Quedan como mejora futura los loops de escritura transaccional por ítem en creación/confirmación/despacho/recepción de pedidos: pueden batcharse con `unnest`/CTE, pero exigen tests de orden de eventos e idempotencia y no son un hot-path de lectura.
+
 ### Autenticación y autorización
 - `getAuthorizedContext` es SOLO para páginas: redirige a `/login` si la sesión es inválida. Las APIs deben usar `getCurrentUser` directamente (devuelve null → 401).
 - Logout invalida TODAS las sesiones del usuario (timestamp `session_invalidated_at`, comparado contra el `iat` del token).
 - La autorización es exclusivamente por local: cada cuenta opera solo su sucursal (`PV_OPERATOR` en Centro/Jardín, `WAREHOUSE_OPERATOR` en Depósito). No existe rol `ADMIN` ni política de administración de plataforma — la vinculación del bot de WhatsApp es solo de infraestructura (Railway); el endpoint `/api/admin/whatsapp/pairing` fue eliminado y responde 404.
 - CSRF: `src/proxy.ts` valida el `Origin` en TODOS los requests no seguros (POST/PUT/DELETE/…) a `/api/*` contra el origen esperado (respeta `x-forwarded-host`/`x-forwarded-proto`); rechaza con `403 CSRF_VALIDATION_FAILED`. No hay excepciones — login/logout incluidos. Los métodos GET/HEAD/OPTIONS pasan sin Origin.
 - El bot de WhatsApp (`whatsapp-daemon.mjs` y `src/server/whatsapp/queries.ts`) exige `DASHBOARD_ORGANIZATION_ID` configurado como entero positivo: sin fallback a `1` ni a `DASHBOARD_SOURCE_ID`; un source ausente en la tabla `sources` falla en vez de esconder configuración rota.
-- El rate limiting del login es en memoria por proceso — suficiente para una sola instancia; si se escala horizontalmente hace falta un store compartido.
+- El rate limiting del login persiste en PostgreSQL (`auth_rate_limits`, migración 028), compartido entre instancias/deploys. Cada registro de intento filtra timestamps fuera de la ventana de 10 minutos en el mismo upsert transaccional; no requiere job de limpieza para este volumen.
 
 ### Verificación
 - `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd run test` — usar npm.cmd (no npm) en PowerShell.

@@ -2,6 +2,7 @@ import { query } from "@/server/db/client";
 import { netSalesRowSql, signedQuantitySql } from "@/server/analytics/signed-quantity";
 import type { FreshnessStatus, Granularity, Period, Scope } from "@/server/analytics/types";
 import { sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
+import { escapeLikePattern } from "@/server/validation/request";
 
 const scopeWhere = "source_id = $1 AND branch_id = $2 AND ($3::integer IS NULL OR organization_id = $3)";
 const movementScopeWhere = `m.source_id = $1 AND m.branch_id = $2 AND ($3::integer IS NULL OR m.organization_id = $3)`;
@@ -110,9 +111,9 @@ export async function getTimeseries(scope: Scope, period: Period, granularity: G
 export async function getTopProducts(scope: Scope, period: Period, limit: number, search?: string) {
   const values: unknown[] = [...scopeValues(scope), period.from, period.toExclusive];
   const searchClause = search
-    ? `AND (COALESCE(p.payload->>'Descripcion', '') ILIKE $6 OR COALESCE(p.payload->>'Marca', '') ILIKE $6)`
+    ? `AND (COALESCE(p.payload->>'Descripcion', '') ILIKE $6 ESCAPE '!' OR COALESCE(p.payload->>'Marca', '') ILIKE $6 ESCAPE '!')`
     : "";
-  if (search) values.push(`%${search}%`);
+  if (search) values.push(`%${escapeLikePattern(search)}%`);
   values.push(limit);
   const limitParameter = search ? "$7" : "$6";
 
@@ -161,8 +162,8 @@ export async function getStock(
     filters.push(`AND sl.depo = $${values.length}`);
   }
   if (options.search) {
-    values.push(`%${options.search}%`);
-    filters.push(`AND (COALESCE(p.payload->>'Descripcion', '') ILIKE $${values.length} OR CAST(sl.article_id AS text) ILIKE $${values.length})`);
+    values.push(`%${escapeLikePattern(options.search)}%`);
+    filters.push(`AND (COALESCE(p.payload->>'Descripcion', '') ILIKE $${values.length} ESCAPE '!' OR CAST(sl.article_id AS text) ILIKE $${values.length} ESCAPE '!')`);
   }
   const thresholdParameter = options.lowStockThreshold === undefined ? "NULL::numeric" : `$${values.push(options.lowStockThreshold)}`;
   const limitParameter = `$${values.push(options.limit)}`;
@@ -199,10 +200,16 @@ export async function getStock(
     LIMIT ${limitParameter} OFFSET ${offsetParameter}
   `, values);
 
+  const deposResult = await query<{ depo: number }>(
+    `SELECT DISTINCT sl.depo FROM stock_levels_raw sl WHERE ${scopeWhere.replaceAll("source_id", "sl.source_id").replaceAll("branch_id", "sl.branch_id").replaceAll("organization_id", "sl.organization_id")} ORDER BY sl.depo`,
+    scopeValues(scope),
+  );
+
   const total = result.rows[0] ? Number(result.rows[0].total_rows) : 0;
   return {
     total,
     rows: result.rows.map(({ total_rows: _totalRows, saldo, piezas, ...row }) => ({ ...row, saldo: numeric(saldo), piezas: numeric(piezas) })),
+    available_depos: deposResult.rows.map((row) => Number(row.depo)),
   };
 }
 

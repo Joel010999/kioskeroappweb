@@ -64,15 +64,22 @@ function formatPlanningDay(isoDate: string): string {
   return `${isoDate.slice(8, 10)}/${isoDate.slice(5, 7)}`;
 }
 
+const esArWeekday = new Intl.DateTimeFormat("es-AR", { weekday: "long", timeZone: "UTC" });
+
+export function planningWeekdayName(isoDate: string): string {
+  return esArWeekday.format(new Date(`${isoDate}T12:00:00Z`)).toLowerCase();
+}
+
 function planningNote(planning?: PlanningWindowInfo): string {
   if (!planning) return "";
   const day = formatPlanningDay(planning.planningDate);
+  const weekday = planningWeekdayName(planning.planningDate);
   const lines = [
-    `📅 Cálculo para el pedido del sábado ${day}, que cubre del ${day} al ${formatPlanningDay(planning.windowEnd)} (${planning.coverageDays} días).`,
+    `📅 Cálculo para el pedido del ${weekday} ${day}, que cubre del ${day} al ${formatPlanningDay(planning.windowEnd)} (${planning.coverageDays} días).`,
   ];
   if (!planning.isPlanningDay) {
     lines.push(
-      `⚠️ Hoy no es sábado: comparo tu stock de hoy contra esos ${planning.coverageDays} días y no descuento lo que se venda hasta el sábado, así que la sugerencia puede quedar corta.`,
+      `⚠️ Hoy no es ${weekday}: comparo tu stock de hoy contra esos ${planning.coverageDays} días y no descuento lo que se venda hasta el ${weekday}, así que la sugerencia puede quedar corta.`,
     );
   }
   return `\n\n${lines.join("\n")}`;

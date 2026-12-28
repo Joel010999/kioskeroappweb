@@ -1,7 +1,7 @@
 ﻿import { query } from "@/server/db/client";
 import type { Scope } from "@/server/analytics/types";
 import { supplyModes, type SupplyMode } from "./branch-supply-rules";
-import { RequestValidationError } from "@/server/validation/request";
+import { escapeLikePattern, RequestValidationError } from "@/server/validation/request";
 import {
   classifySupplyEvidence,
   type SupplyEvidence,
@@ -23,7 +23,7 @@ export async function listSupplyRules(
     scope.sourceId,
     scope.branchId,
     depotSourceId,
-    options.search ? `%${options.search}%` : null,
+    options.search ? `%${escapeLikePattern(options.search)}%` : null,
     options.mode ?? null,
     options.evidence ?? null,
     options.limit,
@@ -58,18 +58,18 @@ export async function listSupplyRules(
       WHERE o.organization_id = $1 AND o.status NOT IN ('DRAFT', 'CANCELLED')
       GROUP BY oi.article_id
     ), classified AS (
-      SELECT p.article_id, p.payload->>'Descripcion' AS description, p.payload->>'Marca' AS brand, r.supply_mode,
+      SELECT p.article_id, p.payload->>'Descripcion' AS description, p.payload->>'Marca' AS brand, COALESCE(r.supply_mode,'UNDEFINED') AS supply_mode,
         COALESCE(h.historical_documents, 0) AS historical_documents, d.depot_stock,
         COALESCE(od.orders_count, 0) AS orders_count,
         COALESCE(od.units_requested, 0) AS units_requested,
-        r.updated_at > r.created_at AS reviewed,
+        COALESCE(r.updated_at > r.created_at,false) AS reviewed,
         CASE
           WHEN COALESCE(h.historical_documents, 0) < 3 THEN 'NO_EVIDENCE'
           WHEN COALESCE(d.depot_stock, 0) > 0 THEN 'POSSIBLE_DEPOT'
           ELSE 'POSSIBLE_DIRECT_SUPPLIER'
         END AS evidence
       FROM products_raw p
-      JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
+      LEFT JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
       LEFT JOIN historical_entries h ON h.article_id=p.article_id
       LEFT JOIN depot_stock d ON d.article_id=p.article_id
       LEFT JOIN ordered od ON od.article_id=p.article_id
@@ -77,7 +77,7 @@ export async function listSupplyRules(
     )
     SELECT article_id, description, brand, supply_mode, historical_documents, depot_stock, reviewed, COUNT(*) OVER() AS total_rows
     FROM classified
-    WHERE ($5::text IS NULL OR article_id::text ILIKE $5 OR description ILIKE $5 OR brand ILIKE $5)
+    WHERE ($5::text IS NULL OR article_id::text ILIKE $5 ESCAPE '!' OR description ILIKE $5 ESCAPE '!' OR brand ILIKE $5 ESCAPE '!')
       AND ($6::text IS NULL OR supply_mode=$6)
       AND ($7::text IS NULL OR evidence=$7)
       AND ($7::text IS NULL OR $7::text = 'NO_EVIDENCE' OR NOT reviewed)
@@ -95,8 +95,12 @@ export async function listSupplyRules(
     supply_mode: SupplyMode;
     count: string;
   }>(
-    `SELECT r.supply_mode, COUNT(*) AS count FROM branch_product_supply_rules r WHERE r.organization_id=$1 AND r.branch_id=$2 GROUP BY r.supply_mode`,
-    [scope.organizationId, scope.branchId],
+    `SELECT COALESCE(r.supply_mode,'UNDEFINED') AS supply_mode, COUNT(*) AS count
+     FROM products_raw p
+     LEFT JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
+     WHERE p.organization_id=$1 AND p.source_id=$2 AND p.branch_id=$3 AND p.is_present
+     GROUP BY 1`,
+    [scope.organizationId, scope.sourceId, scope.branchId],
   );
   const evidenceCounts = await query<{
     evidence: SupplyEvidence;
@@ -122,11 +126,11 @@ export async function listSupplyRules(
       ELSE 'POSSIBLE_DIRECT_SUPPLIER'
     END AS evidence, COUNT(*) AS count
     FROM products_raw p
-    JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
+    LEFT JOIN branch_product_supply_rules r ON r.organization_id=p.organization_id AND r.branch_id=p.branch_id AND r.article_id=p.article_id
     LEFT JOIN historical_entries h ON h.article_id=p.article_id
     LEFT JOIN depot_stock d ON d.article_id=p.article_id
     WHERE p.organization_id=$1 AND p.source_id=$2 AND p.branch_id=$3 AND p.is_present
-      AND (r.updated_at = r.created_at OR COALESCE(h.historical_documents, 0) < 3)
+      AND (NOT COALESCE(r.updated_at > r.created_at,false) OR COALESCE(h.historical_documents, 0) < 3)
     GROUP BY 1`,
     [scope.organizationId, scope.sourceId, scope.branchId, depotSourceId],
   );

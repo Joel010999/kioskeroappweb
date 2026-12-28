@@ -3,7 +3,7 @@ import { getAuthorizedScope } from "@/server/auth/scope";
 import { canManageDepotStock } from "@/server/auth/policies";
 import { ForbiddenError } from "@/server/auth/errors";
 import { DEPOT_BRANCH_ID } from "@/server/analytics/weekly-replenishment";
-import { parseDepotStockExcel } from "@/server/workspaces/excel";
+import { parseDepotStockExcel } from "@/server/deposit/excel";
 import { apiResponse } from "@/app/api/dashboard/_shared";
 import { withTransaction, query } from "@/server/db/client";
 

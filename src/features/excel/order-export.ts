@@ -1,4 +1,5 @@
 import * as xlsx from "xlsx";
+import { sanitizeSheetCells, safeExcelFilename } from "./sanitize";
 import { resolveRubroName, compareByRubroAndProduct, isSinRubro } from "@/server/catalog/rubros";
 import { resolveProductPresentation } from "@/server/catalog/presentations";
 
@@ -324,7 +325,19 @@ export function buildReplenishmentWorkbook(params: {
     totalSolicitada,
   ]);
 
-  const ws = xlsx.utils.aoa_to_sheet(aoa);
+  const ws = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(aoa));
+  // La pantalla formatea cantidades con es-AR y máximo 2 decimales. El Excel
+  // conserva el valor exacto pero usa el mismo redondeo visual para que los
+  // totales mostrados no difieran de lo que ve el operario.
+  const formatQuantityCell = (rowNumber: number, columnIndex: number) => {
+    const address = xlsx.utils.encode_cell({ r: rowNumber - 1, c: columnIndex });
+    const cell = ws[address];
+    if (cell && typeof cell.v === "number") cell.z = "0.##";
+  };
+  sortedItems.forEach((_, index) => {
+    for (const column of [5, 6, 7, 8]) formatQuantityCell(index + 5, column);
+  });
+  for (const column of [7, 8]) formatQuantityCell(aoa.length, column);
   ws["!cols"] = [
     { wch: 10 }, // Código
     { wch: 42 }, // Descripción
@@ -381,7 +394,7 @@ export function buildReplenishmentWorkbook(params: {
       ]);
     }
 
-    const wsNeg = xlsx.utils.aoa_to_sheet(negAoa);
+    const wsNeg = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(negAoa));
     wsNeg["!cols"] = [
       { wch: 10 },
       { wch: 42 },
@@ -420,7 +433,7 @@ export function downloadReplenishmentExcel(params: {
   const wb = buildReplenishmentWorkbook(params);
   const defaultFilename = `REPOSICION_${params.branchLabel.replace(/\s+/g, "_")}_${params.planningDate}.xlsx`;
   const name = params.filename || defaultFilename;
-  xlsx.writeFile(wb, name);
+  xlsx.writeFile(wb, safeExcelFilename(name));
 }
 
 export function buildOrderWorkbook(params: {
@@ -549,7 +562,7 @@ export function buildOrderWorkbook(params: {
     null,
   ]);
 
-  const ws = xlsx.utils.aoa_to_sheet(aoa);
+  const ws = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(aoa));
   ws["!cols"] = [
     { wch: 10 }, // Código
     { wch: 42 }, // Descripción
@@ -594,7 +607,7 @@ export function downloadOrderExcel(params: {
   const wb = buildOrderWorkbook(params);
   const defaultFilename = `PEDIDO_#${params.orderId}_${params.branchLabel.replace(/\s+/g, "_")}.xlsx`;
   const name = params.filename || defaultFilename;
-  xlsx.writeFile(wb, name);
+  xlsx.writeFile(wb, safeExcelFilename(name));
 }
 
 export type InventoryExportItem = {
@@ -685,7 +698,7 @@ export function buildInventoryWorkbook(params: {
     ]);
   }
 
-  const ws = xlsx.utils.aoa_to_sheet(aoa);
+  const ws = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(aoa));
   ws["!cols"] = [
     { wch: 10 },
     { wch: 42 },

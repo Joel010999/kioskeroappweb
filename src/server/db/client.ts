@@ -15,6 +15,7 @@ function getPool(): Pool {
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    statement_timeout: 30_000,
     // Railway requires TLS. This can be disabled only for an explicitly configured local DB.
     ssl: process.env.POSTGRES_SSL === "false" ? false : { rejectUnauthorized: false },
   });

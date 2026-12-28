@@ -14,8 +14,12 @@ import { BrandLogo } from "@/features/navigation/brand-logo";
 type Status =
   | "DRAFT"
   | "CONFIRMED"
+  | "RECEIVED_BY_WAREHOUSE"
   | "IN_PREPARATION"
+  | "PARTIALLY_PREPARED"
+  | "PREPARED"
   | "DISPATCHED"
+  | "PARTIALLY_RECEIVED"
   | "COMPLETED"
   | "CANCELLED";
 type Item = {
@@ -42,7 +46,6 @@ type Event = {
   created_at: string;
   user_id: string | null;
   actor_name?: string | null;
-  actor_email?: string | null;
 };
 type Order = {
   id: number;
@@ -72,22 +75,34 @@ const fmt = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
 const labels: Record<Status, string> = {
   DRAFT: "Borrador",
   CONFIRMED: "Confirmado",
+  RECEIVED_BY_WAREHOUSE: "Recibido en depósito",
   IN_PREPARATION: "En preparacion",
+  PARTIALLY_PREPARED: "Preparación parcial",
+  PREPARED: "Preparado",
   DISPATCHED: "Despachado",
+  PARTIALLY_RECEIVED: "Recepción parcial",
   COMPLETED: "Completado",
   CANCELLED: "Cancelado",
 };
 const events: Record<string, string> = {
   ORDER_CREATED: "Pedido creado",
+  ITEM_ADDED: "Producto agregado",
+  ITEM_REMOVED: "Producto quitado",
+  ITEM_QUANTITY_CHANGED: "Cantidad solicitada actualizada",
   ORDER_CONFIRMED: "Solicitud confirmada",
   ORDER_CANCELLED: "Pedido cancelado",
   ORDER_IN_PREPARATION: "Preparacion iniciada",
   ORDER_DISPATCHED: "Despacho registrado",
   ORDER_COMPLETED: "Recepcion completada",
+  ORDER_RECEIVED_BY_WAREHOUSE: "Recepción en depósito registrada",
+  PREPARATION_STARTED: "Preparación iniciada",
   ITEM_APPROVED_QUANTITY_CHANGED: "Cantidad aprobada actualizada",
   ITEM_PREPARED_QUANTITY_CHANGED: "Cantidad preparada actualizada",
+  ORDER_PARTIALLY_PREPARED: "Preparación parcial registrada",
+  ORDER_PREPARED: "Preparación completada",
   ITEM_DISPATCHED_QUANTITY_CHANGED: "Cantidad despachada registrada",
   ITEM_RECEIVED_QUANTITY_CHANGED: "Cantidad recibida registrada",
+  ORDER_PARTIALLY_RECEIVED: "Recepción parcial registrada",
 };
 const filters: Array<{
   value: string;
@@ -137,14 +152,53 @@ function Header({
     </header>
   );
 }
-function next(order: Order) {
-  if (order.status === "CONFIRMED") return "Comenzar preparacion";
-  if (order.status === "IN_PREPARATION")
+function next(order: Order, surface: "pv" | "warehouse") {
+  if (order.status === "DRAFT")
+    return surface === "pv"
+      ? "Confirmar o cancelar en el detalle"
+      : "Esperando confirmacion del PV";
+  if (order.status === "CONFIRMED")
+    return surface === "warehouse"
+      ? "Comenzar preparacion"
+      : "Esperando preparacion de deposito";
+  if (order.status === "IN_PREPARATION") {
+    if (surface === "pv") return "En preparacion en deposito";
     return order.prepared_units >= order.approved_units
       ? "Listo para despacho"
       : "Continuar preparacion";
-  if (order.status === "DISPATCHED") return "Esperando recepcion del PV";
+  }
+  if (order.status === "DISPATCHED")
+    return surface === "pv"
+      ? "Registrar recepcion"
+      : "Esperando recepcion del PV";
+  if (order.status === "PARTIALLY_RECEIVED")
+    return surface === "pv"
+      ? "Recepcion parcial registrada"
+      : "Esperando recepcion del PV";
   return labels[order.status];
+}
+
+function orderStepIsActive(order: Order, index: number) {
+  if (index === 0) return true;
+  if (order.status === "CANCELLED" || order.status === "DRAFT") return false;
+
+  const approved = !["CONFIRMED", "RECEIVED_BY_WAREHOUSE"].includes(
+    order.status,
+  );
+  const preparationComplete =
+    ["PREPARED", "DISPATCHED", "PARTIALLY_RECEIVED", "COMPLETED"].includes(
+      order.status,
+    ) ||
+    (order.status === "IN_PREPARATION" &&
+      order.prepared_units >= order.approved_units);
+  const dispatched = ["DISPATCHED", "PARTIALLY_RECEIVED", "COMPLETED"].includes(
+    order.status,
+  );
+
+  if (index === 1) return approved;
+  if (index === 2) return preparationComplete;
+  if (index === 3) return dispatched;
+  return order.status === "COMPLETED";
 }
 
 export function OrdersClient({
@@ -484,7 +538,7 @@ export function OrdersClient({
                       <span
                         className={`next-action ${order.status.toLowerCase()}`}
                       >
-                        {next(order)}
+                        {next(order, warehouse ? "warehouse" : "pv")}
                       </span>
                     </td>
                     <td data-label="Acciones">
@@ -578,11 +632,13 @@ export function OrderDetailClient({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [values, setValues] = useState<Record<number, number>>({});
+  const [operationalValues, setOperationalValues] = useState<Record<string, string>>({});
   const load = async () => {
     try {
       const result = await api(`/api/orders/${orderId}`);
       setOrder(result);
       setValues({});
+      setOperationalValues({});
       setError(null);
     } catch (cause) {
       setError((cause as Error).message);
@@ -597,6 +653,8 @@ export function OrderDetailClient({
       await api(path, init);
       await load();
     } catch (cause) {
+      setValues({});
+      setOperationalValues({});
       setError((cause as Error).message);
     } finally {
       setBusy(false);
@@ -683,29 +741,70 @@ export function OrderDetailClient({
       />
     );
   };
+  const operationalInput = (
+    item: Item,
+    field: "approved_quantity" | "prepared_quantity",
+    maximum: number,
+  ) => {
+    const key = `${item.id}:${field}`;
+    const persisted = item[field] === null ? "" : String(item[field]);
+    return (
+      <input
+        className="quantity-input"
+        type="number"
+        min="0"
+        max={maximum}
+        step="any"
+        value={operationalValues[key] ?? persisted}
+        onChange={(event) =>
+          setOperationalValues((current) => ({
+            ...current,
+            [key]: event.target.value,
+          }))
+        }
+        onBlur={(event) => {
+          const raw = event.target.value.trim();
+          setOperationalValues((current) => {
+            const nextValues = { ...current };
+            delete nextValues[key];
+            return nextValues;
+          });
+          if (!raw || raw === persisted) return;
+          const value = Number(raw);
+          if (Number.isFinite(value)) update(item, field, value);
+        }}
+      />
+    );
+  };
+  const cancelOrder = () => {
+    const statusText = labels[order.status] ?? order.status;
+    if (
+      window.confirm(
+        `El pedido #${order.order_number ?? order.id} está actualmente en estado "${statusText}". ¿Confirmás cancelarlo? Esta acción no se puede deshacer.`,
+      )
+    )
+      void mutate(`/api/orders/${order.id}/cancel`, { method: "POST" });
+  };
+  const confirmDraft = () => {
+    if (
+      window.confirm(
+        `Confirmar el pedido #${order.order_number ?? order.id} y enviarlo al depósito?`,
+      )
+    )
+      void mutate(`/api/orders/${order.id}/confirm`, { method: "POST" });
+  };
   const action =
     surface === "warehouse" ? (
       order.status === "CONFIRMED" ? (
-        <>
-          <button
-            className="order-primary"
-            disabled={busy}
-            onClick={() =>
-              void mutate(`/api/orders/${order.id}/prepare`, { method: "POST" })
-            }
-          >
-            Comenzar preparacion
-          </button>
-          <button
-            className="order-secondary"
-            disabled={busy}
-            onClick={() =>
-              void mutate(`/api/orders/${order.id}/cancel`, { method: "POST" })
-            }
-          >
-            Cancelar
-          </button>
-        </>
+        <button
+          className="order-primary"
+          disabled={busy}
+          onClick={() =>
+            void mutate(`/api/orders/${order.id}/prepare`, { method: "POST" })
+          }
+        >
+          Comenzar preparacion
+        </button>
       ) : order.status === "IN_PREPARATION" ? (
         <button
           className="order-primary"
@@ -722,20 +821,47 @@ export function OrderDetailClient({
           Registrar despacho
         </button>
       ) : null
-    ) : order.status === "DISPATCHED" ? (
-      <button
-        className="order-primary"
-        disabled={busy}
-        onClick={() => {
-          if (
-            window.confirm("Registrar la recepcion y completar esta solicitud?")
-          )
-            fulfill("complete", "received_quantity");
-        }}
-      >
-        Registrar recepcion
-      </button>
-    ) : null;
+    ) : (
+      <>
+        {order.status === "DRAFT" && (
+          <button
+            className="order-primary"
+            disabled={busy || order.item_count === 0}
+            title={
+              order.item_count === 0
+                ? "El pedido necesita al menos un producto para confirmarse."
+                : undefined
+            }
+            onClick={confirmDraft}
+          >
+            Confirmar pedido
+          </button>
+        )}
+        {(order.status === "DRAFT" || order.status === "CONFIRMED") && (
+          <button
+            className="order-secondary"
+            disabled={busy}
+            onClick={cancelOrder}
+          >
+            Cancelar pedido
+          </button>
+        )}
+        {order.status === "DISPATCHED" && (
+          <button
+            className="order-primary"
+            disabled={busy}
+            onClick={() => {
+              if (
+                window.confirm("Registrar la recepcion y completar esta solicitud?")
+              )
+                fulfill("complete", "received_quantity");
+            }}
+          >
+            Registrar recepcion
+          </button>
+        )}
+      </>
+    );
   return (
     <main className="orders-shell warehouse-detail-shell">
       <Header
@@ -787,15 +913,7 @@ export function OrderDetailClient({
           (label, index) => (
             <div
               key={label}
-              className={
-                index === 0 ||
-                (index < 3 && order.status !== "CONFIRMED") ||
-                (index === 3 &&
-                  ["DISPATCHED", "COMPLETED"].includes(order.status)) ||
-                (index === 4 && order.status === "COMPLETED")
-                  ? "is-active"
-                  : ""
-              }
+              className={orderStepIsActive(order, index) ? "is-active" : ""}
             >
               <span>
                 {index === 0 || order.status === "COMPLETED" ? "✓" : ""}
@@ -873,19 +991,11 @@ export function OrderDetailClient({
                     </td>
                     <td data-label="Aprobado">
                       {operational ? (
-                        <input
-                          className="quantity-input"
-                          type="number"
-                          min="0"
-                          max={item.requested_quantity}
-                          step="any"
-                          defaultValue={item.approved_quantity ?? ""}
-                          onBlur={(event) => {
-                            const value = Number(event.target.value);
-                            if (Number.isFinite(value))
-                              update(item, "approved_quantity", value);
-                          }}
-                        />
+                        operationalInput(
+                          item,
+                          "approved_quantity",
+                          item.requested_quantity,
+                        )
                       ) : item.approved_quantity === null ? (
                         "-"
                       ) : (
@@ -895,19 +1005,11 @@ export function OrderDetailClient({
                     <td data-label="Preparado">
                       {operational ? (
                         <>
-                          <input
-                            className="quantity-input"
-                            type="number"
-                            min="0"
-                            max={item.approved_quantity ?? 0}
-                            step="any"
-                            defaultValue={item.prepared_quantity ?? ""}
-                            onBlur={(event) => {
-                              const value = Number(event.target.value);
-                              if (Number.isFinite(value))
-                                update(item, "prepared_quantity", value);
-                            }}
-                          />
+                          {operationalInput(
+                            item,
+                            "prepared_quantity",
+                            item.approved_quantity ?? 0,
+                          )}
                           <small>
                             Pendiente{" "}
                             {fmt.format(
@@ -965,21 +1067,28 @@ export function OrderDetailClient({
           </div>
         </div>
         <aside className="order-side">
-          <h2>{surface === "pv" ? "Recepcion" : "Accion operativa"}</h2>
+          <h2>{surface === "pv" ? "Acciones del PV" : "Accion operativa"}</h2>
           <p>
             {surface === "pv"
-              ? "La recepcion se habilita cuando deposito despacha."
+              ? order.status === "DRAFT"
+                ? "El pedido todavía no fue confirmado. Podés confirmarlo o cancelarlo desde esta sucursal."
+                : order.status === "CONFIRMED"
+                  ? "El pedido espera que depósito comience la preparación. Podés cancelarlo mientras siga en este estado."
+                  : order.status === "DISPATCHED"
+                    ? "El despacho fue registrado. Verificá las cantidades y confirmá la recepción."
+                    : "La recepcion se habilita cuando deposito despacha."
               : operational
                 ? "Registra aprobado y preparado. Luego carga explicitamente lo que se despacha."
                 : order.status === "DISPATCHED"
                   ? "El despacho fue registrado. La recepcion corresponde exclusivamente al PV."
-                  : next(order)}
+                  : next(order, surface)}
           </p>
           <div className="order-actions">{action}</div>
           <div className="warehouse-stock-note">
             <strong>Stock registrado en deposito</strong>
             <span>
-              No esta disponible en el snapshot de esta solicitud. No se
+              El valor mostrado es el saldo actual registrado en depósito, no
+              una foto histórica de esta solicitud. Es informativo: no se
               realizan reservas ni descuentos automaticos.
             </span>
           </div>

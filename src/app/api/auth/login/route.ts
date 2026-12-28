@@ -7,12 +7,13 @@ import {
 import { verifyPassword } from "@/server/auth/passwords";
 import { isRateLimited, recordLoginAttempt } from "@/server/auth/rate-limit";
 import { query } from "@/server/db/client";
-import { RequestValidationError } from "@/server/validation/request";
+import { parseJsonObject, RequestValidationError } from "@/server/validation/request";
 import { apiResponse } from "../../dashboard/_shared";
 
 export const runtime = "nodejs";
 const invalidCredentials = () => NextResponse.json({ error: "INVALID_CREDENTIALS" }, { status: 401 });
 const rateLimited = () => NextResponse.json({ error: "TOO_MANY_ATTEMPTS" }, { status: 429 });
+const DUMMY_PASSWORD_HASH = "scrypt$kioskero-login-timing$xaqlwzduUcknGZ2EofecFN0qocXftgNVxHSnHiIIC8yB8gUM7h5FZEhmLTXjWjgOhorQOEHQA4FDZOzxlCXW-g";
 
 export async function POST(request: Request) {
   return apiResponse(async () => {
@@ -22,11 +23,10 @@ export async function POST(request: Request) {
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       request.headers.get("x-real-ip") ||
       "unknown";
-    if (isRateLimited(ip)) return rateLimited();
+    if (await isRateLimited(ip)) return rateLimited();
 
-    const body: unknown = await request.json();
-    const input = body && typeof body === "object" && !Array.isArray(body) ? body as { email?: unknown; password?: unknown } : null;
-    if (!input || typeof input.email !== "string" || typeof input.password !== "string") throw new RequestValidationError("email and password are required.");
+    const input = (await parseJsonObject(request)) as { email?: unknown; password?: unknown };
+    if (typeof input.email !== "string" || typeof input.password !== "string") throw new RequestValidationError("email and password are required.");
     const email = input.email.trim().toLowerCase();
     if (!email || !input.password) return invalidCredentials();
 
@@ -34,8 +34,13 @@ export async function POST(request: Request) {
     // al operario legítimo que usa el sistema todo el día.
     const user = await query<{ id: string; organization_id: number | null; password_hash: string | null }>("SELECT id, organization_id, password_hash FROM users WHERE email=$1 AND active=true LIMIT 1", [email]);
     const record = user.rows[0];
-    if (!record || !record.organization_id || !(await verifyPassword(input.password, record.password_hash))) {
-      recordLoginAttempt(ip);
+    // Una sola derivación scrypt siempre: usuarios inexistentes verifican contra un
+    // hash dummy para no filtrar por timing si el email existe.
+    const passwordValid = await verifyPassword(input.password, record?.password_hash ?? DUMMY_PASSWORD_HASH);
+    if (!record || !record.organization_id || !passwordValid) {
+      // El chequeo previo puede quedar desactualizado ante requests concurrentes;
+      // el registro transaccional es la decisión final compartida entre instancias.
+      if (await recordLoginAttempt(ip)) return rateLimited();
       return invalidCredentials();
     }
     const secret = process.env.AUTH_SESSION_SECRET;

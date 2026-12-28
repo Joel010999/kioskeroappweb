@@ -14,6 +14,7 @@ import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
 import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
 import { sqlNonMerchandiseMatch } from "@/server/catalog/non-merchandise";
 import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
+import { escapeLikePattern } from "@/server/validation/request";
 
 export const WEEKLY_REPLENISHMENT_WEEKS = 6;
 export const REPLENISHMENT_HISTORY_WEEKS = 104;
@@ -249,14 +250,30 @@ function buildWeeklyReplenishmentQuery(params: {
         )
       GROUP BY oi.article_id
     ), depot_committed AS (
+      -- QA-037: stock comprometido por pedidos de OTRAS sucursales. Se excluye
+      -- la sucursal consultada porque sus pendientes ya se muestran como
+      -- pending_order_quantity y descuentan la sugerencia (QA-049). Como el
+      -- despacho no descuenta automáticamente el saldo de depósito, los
+      -- despachados siguen comprometiendo ese saldo hasta la recepción del PV.
       SELECT oi.article_id,
-        SUM(GREATEST(0, COALESCE(oi.approved_quantity, oi.requested_quantity))) AS committed_qty
+        SUM(
+          CASE
+            WHEN o.status IN ('DISPATCHED', 'PARTIALLY_RECEIVED') THEN
+              GREATEST(
+                0,
+                COALESCE(oi.dispatched_quantity, oi.prepared_quantity, oi.approved_quantity, oi.requested_quantity) - COALESCE(oi.received_quantity, 0)
+              )
+            ELSE
+              GREATEST(0, COALESCE(oi.approved_quantity, oi.requested_quantity))
+          END
+        ) AS committed_qty
       FROM order_items oi
       JOIN orders o ON o.id = oi.order_id
       WHERE o.organization_id = $2
         AND o.destination_branch_id = ${DEPOT_BRANCH_ID}
+        AND COALESCE(o.origin_branch_id, o.branch_id) <> $4
         AND oi.article_id IN (SELECT cp.article_id FROM catalog_products cp)
-        AND o.status IN ('CONFIRMED', 'RECEIVED_BY_WAREHOUSE', 'IN_PREPARATION', 'PARTIALLY_PREPARED', 'PREPARED')
+        AND o.status IN ('CONFIRMED', 'RECEIVED_BY_WAREHOUSE', 'IN_PREPARATION', 'PARTIALLY_PREPARED', 'PREPARED', 'DISPATCHED', 'PARTIALLY_RECEIVED')
       GROUP BY oi.article_id
     )`
     : `, pending_orders AS (
@@ -518,7 +535,8 @@ function buildWeeklyReplenishmentQuery(params: {
         COALESCE(sr.supply_mode, 'UNDEFINED') AS supply_mode,
         -- QA-026: btrim defensivo — Alegón envía 'KG ' con espacios trailing, que antes no
         -- coincidía con 'KG' y el artículo continuo terminaba redondeado a entero (CEIL).
-        CASE WHEN UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LITRO', 'LITROS') THEN false ELSE true END AS is_discrete
+        -- QA-038: alias completos de unidades continuas (LT/LTS y mililitros incluidos).
+        CASE WHEN UPPER(btrim(p.unit_measure)) IN ('KG', 'KILO', 'KILOS', 'L', 'LT', 'LTS', 'LITRO', 'LITROS', 'ML', 'MILILITRO', 'MILILITROS') THEN false ELSE true END AS is_discrete
       FROM catalog_products p
       LEFT JOIN metrics m ON m.article_id = p.article_id
       LEFT JOIN stock_pv sp ON sp.article_id = p.article_id
@@ -609,7 +627,7 @@ function buildWeeklyReplenishmentQuery(params: {
         ELSE GREATEST(0, target_stock_calc - GREATEST(0, stock_current) - pending_order_quantity) END AS suggested_quantity
       FROM items
     ) decisions
-    WHERE ($6::text IS NULL OR description ILIKE $6 OR article_id::text ILIKE $6 OR supplier_code ILIKE $6 OR classification_code ILIKE $6 OR rubro ILIKE $6)
+    WHERE ($6::text IS NULL OR description ILIKE $6 ESCAPE '!' OR article_id::text ILIKE $6 ESCAPE '!' OR supplier_code ILIKE $6 ESCAPE '!' OR classification_code ILIKE $6 ESCAPE '!' OR rubro ILIKE $6 ESCAPE '!')
       AND ($7::text IS NULL OR status = $7)
       ${params.activeClause} ${params.filterClause} ${params.rubroClause} ${params.supplierClause}
     ORDER BY ${params.sortClause}, article_id ASC
@@ -646,7 +664,7 @@ export async function getWeeklyReplenishment(options: {
     options.scope.sourceId,
     options.scope.branchId,
     options.depotSourceId,
-    options.search ? `%${options.search}%` : null,
+    options.search ? `%${escapeLikePattern(options.search)}%` : null,
     options.status ?? null,
     options.limit,
     options.offset,

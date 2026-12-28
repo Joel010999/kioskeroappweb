@@ -24,6 +24,30 @@ describe("resolveProductPresentation", () => {
     expect(res1.badgeText).toBe("Unidad");
   });
 
+  it("parses bulto with decimal comma and keeps bulto > 1 prevalent", () => {
+    const res = resolveProductPresentation({ bulto: "12,0", unitMeasure: "1 UN" });
+    expect(res.presentation).toBe("Bulto");
+    expect(res.packageUnits).toBe(12);
+    expect(res.displayText).toBe("Bulto (12 u.)");
+  });
+
+  it("keeps continuous unit measure when bulto = 1 (QA-038)", () => {
+    expect(resolveProductPresentation({ bulto: "1", unitMeasure: "KG" }).presentation).toBe("Kg");
+    expect(resolveProductPresentation({ bulto: 1, unitMeasure: "LITROS" }).presentation).toBe("Litro");
+    const ml = resolveProductPresentation({ bulto: "1", unitMeasure: "MILILITRO" });
+    expect(ml.presentation).toBe("Mililitro");
+    expect(ml.packageUnits).toBeNull();
+  });
+
+  it("resolves every continuous unit alias without bulto (QA-038)", () => {
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "KG " }).presentation).toBe("Kg");
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "KILOS" }).presentation).toBe("Kg");
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "LT" }).presentation).toBe("Litro");
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "LTS" }).presentation).toBe("Litro");
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "ML" }).presentation).toBe("Mililitro");
+    expect(resolveProductPresentation({ bulto: null, unitMeasure: "MILILITROS" }).presentation).toBe("Mililitro");
+  });
+
   it("resolves unit measure when bulto is missing or zero", () => {
     const resKg = resolveProductPresentation({ bulto: null, unitMeasure: "KG" });
     expect(resKg.presentation).toBe("Kg");

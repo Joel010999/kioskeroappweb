@@ -17,6 +17,16 @@ export type ProductPresentation = {
   badgeText: string;
 };
 
+/** Unidades de medida continuas (peso/volumen): se comercializan fraccionadas,
+ *  nunca como "Unidad" aunque el bulto informado sea 1. */
+function continuousPresentation(uMed: string): "Kg" | "Litro" | "Mililitro" | null {
+  // "MILILITRO" contiene "LITRO": hay que resolverlo antes que el litro.
+  if (uMed.includes("MILILITRO") || uMed === "ML") return "Mililitro";
+  if (uMed.includes("KG") || uMed.includes("KILO")) return "Kg";
+  if (uMed.includes("LITRO") || uMed === "L" || uMed === "LT" || uMed === "LTS") return "Litro";
+  return null;
+}
+
 export function resolveProductPresentation(input?: {
   bulto?: string | number | null;
   unitMeasure?: string | null;
@@ -37,7 +47,8 @@ export function resolveProductPresentation(input?: {
   if (typeof bultoRaw === "number" && Number.isFinite(bultoRaw) && bultoRaw > 0) {
     bultoNum = bultoRaw;
   } else if (typeof bultoRaw === "string" && bultoRaw.trim() !== "") {
-    const parsed = Number(bultoRaw.trim());
+    // El ERP puede enviar el bulto con coma decimal ("12,0").
+    const parsed = Number(bultoRaw.trim().replace(",", "."));
     if (Number.isFinite(parsed) && parsed > 0) {
       bultoNum = parsed;
     }
@@ -53,8 +64,20 @@ export function resolveProductPresentation(input?: {
     };
   }
 
-  // Si bulto es exactamente 1, es una Unidad individual
+  const uMed = (input.unitMeasure ?? "").trim().toUpperCase();
+
+  // Si bulto es exactamente 1, es una Unidad individual — salvo que la unidad de
+  // medida sea continua, en cuyo caso conserva su propia presentación.
   if (bultoNum === 1) {
+    const continuous = continuousPresentation(uMed);
+    if (continuous) {
+      return {
+        presentation: continuous,
+        packageUnits: null,
+        displayText: continuous,
+        badgeText: continuous,
+      };
+    }
     return {
       presentation: "Unidad",
       packageUnits: 1,
@@ -64,8 +87,6 @@ export function resolveProductPresentation(input?: {
   }
 
   // 2. Si no hay bulto numérico válido, inspeccionar unidad de medida
-  const uMed = (input.unitMeasure ?? "").trim().toUpperCase();
-
   if (uMed) {
     if (uMed === "1 UN" || uMed === "UN" || uMed === "UNIDAD" || uMed === "UNIDADES") {
       return {
@@ -76,21 +97,13 @@ export function resolveProductPresentation(input?: {
       };
     }
 
-    if (uMed.includes("KG") || uMed.includes("KILO")) {
+    const continuous = continuousPresentation(uMed);
+    if (continuous) {
       return {
-        presentation: "Kg",
+        presentation: continuous,
         packageUnits: null,
-        displayText: "Kg",
-        badgeText: "Kg",
-      };
-    }
-
-    if (uMed.includes("LITRO") || uMed === "L" || uMed === "LT") {
-      return {
-        presentation: "Litro",
-        packageUnits: null,
-        displayText: "Litro",
-        badgeText: "Litro",
+        displayText: continuous,
+        badgeText: continuous,
       };
     }
 

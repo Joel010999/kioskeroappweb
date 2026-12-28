@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { getAuthorizedContext, getAuthorizedScope } from "@/server/auth/scope";
+import { getAuthorizedScope } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
 import { canConfirmReplenishment } from "@/server/auth/policies";
 import { ForbiddenError } from "@/server/auth/errors";
 import {
@@ -14,7 +15,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   return apiResponse(async () => {
-    const context = await getAuthorizedContext();
+    const context = await getCurrentUser();
     const body: unknown = await request.json().catch(() => null);
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {
