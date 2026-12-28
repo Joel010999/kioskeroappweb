@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthorizedContext, getAuthorizedScope } from "@/server/auth/scope";
+import { getAuthorizedScope } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
 import { canConfirmReplenishment } from "@/server/auth/policies";
 import { ForbiddenError, UnauthenticatedError } from "@/server/auth/errors";
 import { RequestValidationError, parseOptionalPositiveInteger } from "@/server/validation/request";
@@ -10,7 +11,7 @@ export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
   return apiResponse(async () => {
-    const context = await getAuthorizedContext();
+    const context = await getCurrentUser();
     const contentType = request.headers.get("content-type") || "";
 
     let buffer: Buffer;

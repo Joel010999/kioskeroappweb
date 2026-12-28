@@ -6,7 +6,6 @@ import { NextRequest } from "next/server";
 import { ForbiddenError, UnauthenticatedError } from "@/server/auth/errors";
 
 vi.mock("@/server/auth/scope", () => ({
-  getAuthorizedContext: vi.fn(),
   getAuthorizedScope: vi.fn(),
 }));
 
@@ -25,7 +24,8 @@ vi.mock("@/server/orders/excel-import", () => ({
   generateOrderTemplateWorkbook: vi.fn().mockReturnValue(Buffer.from("mock excel template")),
 }));
 
-import { getAuthorizedContext, getAuthorizedScope } from "@/server/auth/scope";
+import { getAuthorizedScope } from "@/server/auth/scope";
+import { getCurrentUser } from "@/server/auth/context";
 import { canConfirmReplenishment } from "@/server/auth/policies";
 import {
   parseOrderExcel,
@@ -40,7 +40,7 @@ describe("API Routes: /api/orders/import-excel", () => {
 
   describe("POST /api/orders/import-excel/preview", () => {
     it("rechaza si el usuario no tiene permisos", async () => {
-      (getAuthorizedContext as any).mockResolvedValueOnce({
+      (getCurrentUser as any).mockResolvedValueOnce({
         userId: 99,
         organizationId: 1,
         memberships: [],
@@ -61,7 +61,7 @@ describe("API Routes: /api/orders/import-excel", () => {
     });
 
     it("procesa preview correctamente cuando está autorizado", async () => {
-      (getAuthorizedContext as any).mockResolvedValueOnce({
+      (getCurrentUser as any).mockResolvedValueOnce({
         userId: 1,
         organizationId: 1,
         memberships: [{ role: "PV_OPERATOR", branchId: 2 }],
@@ -112,7 +112,7 @@ describe("API Routes: /api/orders/import-excel", () => {
     });
 
     it("pasa targetSupplier a validateExcelAgainstCatalog cuando se especifica en preview", async () => {
-      (getAuthorizedContext as any).mockResolvedValueOnce({
+      (getCurrentUser as any).mockResolvedValueOnce({
         userId: 1,
         organizationId: 1,
         memberships: [{ role: "PV_OPERATOR", branchId: 2 }],
@@ -153,7 +153,7 @@ describe("API Routes: /api/orders/import-excel", () => {
 
   describe("POST /api/orders/import-excel/confirm", () => {
     it("crea el pedido confirmado llamando a confirmOrderFromExcel", async () => {
-      (getAuthorizedContext as any).mockResolvedValueOnce({
+      (getCurrentUser as any).mockResolvedValueOnce({
         userId: 1,
         organizationId: 1,
         memberships: [{ role: "PV_OPERATOR", branchId: 2 }],
@@ -190,7 +190,7 @@ describe("API Routes: /api/orders/import-excel", () => {
     });
 
     it("pasa targetSupplier a confirmOrderFromExcel cuando se incluye en confirm", async () => {
-      (getAuthorizedContext as any).mockResolvedValueOnce({
+      (getCurrentUser as any).mockResolvedValueOnce({
         userId: 1,
         organizationId: 1,
         memberships: [{ role: "PV_OPERATOR", branchId: 2 }],
