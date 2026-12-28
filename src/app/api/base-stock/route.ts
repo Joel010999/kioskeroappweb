@@ -11,6 +11,7 @@ import { canConfirmReplenishment } from "@/server/auth/policies";
 import { ForbiddenError } from "@/server/auth/errors";
 import { apiResponse } from "../dashboard/_shared";
 import {
+  parseJsonObject,
   parseOptionalPositiveInteger,
   parsePagination,
   parseSearch,
@@ -98,10 +99,7 @@ export async function GET(request: Request) {
 
 async function handleUpsert(request: Request) {
   return apiResponse(async () => {
-    const body: unknown = await request.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw new RequestValidationError("Request body must be an object.");
-    }
+    const body = await parseJsonObject(request);
 
     const input = body as {
       branch_id?: unknown;

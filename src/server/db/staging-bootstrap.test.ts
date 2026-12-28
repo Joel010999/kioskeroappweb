@@ -31,12 +31,12 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
     }
   });
 
-  it("migrations 001..026 are strictly contiguous, numbered sequentially, and free of duplicates", async () => {
+  it("migrations 001..027 are strictly contiguous, numbered sequentially, and free of duplicates", async () => {
     const files = (await readdir(join(rootDir, "migrations")))
       .filter((f) => f.endsWith(".sql"))
       .sort((a, b) => a.localeCompare(b, "en"));
 
-    expect(files.length).toBeGreaterThanOrEqual(26);
+    expect(files.length).toBeGreaterThanOrEqual(27);
 
     files.forEach((file, index) => {
       const expectedPrefix = String(index + 1).padStart(3, "0") + "_";
@@ -248,6 +248,23 @@ describe("Staging bootstrap DDL, migration order & isolation guards", () => {
 
     expect(migration).toContain("DELETE FROM memberships WHERE role = 'ADMIN'");
     expect(migration).toContain("CHECK (role IN ('PV_OPERATOR','WAREHOUSE_OPERATOR'))");
+  });
+
+  it("migration 027 enforces one active source per organization+branch", async () => {
+    const migration = await readFile(join(rootDir, "migrations/027_sources_active_uniqueness.sql"), "utf8");
+
+    expect(migration).toContain("CREATE UNIQUE INDEX IF NOT EXISTS sources_one_active_per_branch_idx");
+    expect(migration).toContain("ON sources (organization_id, branch_id)");
+    expect(migration).toContain("WHERE is_active = true");
+  });
+
+  it("migrate.mjs serializes runners with a transaction-scoped advisory lock and the pool caps statement time", async () => {
+    const migrateSrc = await readFile(join(rootDir, "scripts/migrate.mjs"), "utf8");
+    const clientSrc = await readFile(join(rootDir, "src/server/db/client.ts"), "utf8");
+
+    // El lock va inmediatamente después de BEGIN, antes de leer el estado de migraciones.
+    expect(migrateSrc).toMatch(/BEGIN"?\);\s*\n\s*await client\.query\("SELECT pg_advisory_xact_lock\(hashtextextended\('renderbyte_schema_migrations', 0\)\)"\)/);
+    expect(clientSrc).toContain("statement_timeout: 30_000");
   });
 
   it("verify-live tolerates extra pending orders (QA-049 total) and asserts the pairing route is gone", async () => {

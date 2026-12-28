@@ -3,7 +3,7 @@ import { getAuthorizedScope } from "@/server/auth/scope";
 import { getCurrentUser } from "@/server/auth/context";
 import { createWorkspace, getWorkspaces } from "@/server/workspaces/repository";
 import { apiResponse } from "@/app/api/dashboard/_shared";
-import { RequestValidationError } from "@/server/validation/request";
+import { parseJsonObject, RequestValidationError } from "@/server/validation/request";
 
 export async function GET(request: NextRequest) {
   return apiResponse(async () => {
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   return apiResponse(async () => {
     await getCurrentUser();
-    const input = await request.json();
+    const input = await parseJsonObject(request);
     const branchId = String(input.branch_id);
     if (!branchId) throw new RequestValidationError("branch_id is required");
 

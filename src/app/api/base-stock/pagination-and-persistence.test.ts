@@ -115,6 +115,13 @@ describe("Módulo Base Stock — Paginación Estable, Persistencia y No Regresi�
         return { rows: pageSlice } as any;
       }
 
+      // 1.5 CATALOG EXISTENCE CHECK (QA-031): el artículo debe existir en products_raw
+      if (sql.includes("SELECT 1 FROM products_raw")) {
+        const articleId = params[3];
+        const found = catalog.some((item) => item.article_id === articleId);
+        return { rows: found ? [{ "?column?": 1 }] : [] } as any;
+      }
+
       // 2. UPSERT (INSERT ... ON CONFLICT DO UPDATE)
       if (sql.includes("INSERT INTO branch_product_base_stock")) {
         const [orgId, branchId, articleId, baseStock, notes] = params;
@@ -373,6 +380,27 @@ describe("Módulo Base Stock — Paginación Estable, Persistencia y No Regresi�
       expect(item?.notes).toBe("Nota de persistencia");
       expect(item?.is_configured).toBe(true);
     }
+  });
+
+  it("QA-031: rechaza alta/baja de un artículo que no existe en el catálogo de la sucursal", async () => {
+    // 9999 no está en el catálogo sintético (1001..1075).
+    await expect(
+      upsertBranchBaseStock(scopeCentro, { articleId: 9999, baseStock: 10, actorId: "usr_monica" }),
+    ).rejects.toThrow("El artículo no existe en el catálogo de la sucursal.");
+    await expect(
+      upsertBranchBaseStock(scopeCentro, { articleId: 9999, baseStock: null, actorId: "usr_monica" }),
+    ).rejects.toThrow("El artículo no existe en el catálogo de la sucursal.");
+    expect(inMemoryBaseStock.has("1_2_9999")).toBe(false);
+
+    // Un artículo existente (aunque esté inactivo en el catálogo) sí se permite.
+    catalog[0].is_active = false;
+    const res = await upsertBranchBaseStock(scopeCentro, {
+      articleId: 1001,
+      baseStock: 7,
+      actorId: "usr_monica",
+    });
+    expect(res.base_stock).toBe(7);
+    expect(inMemoryBaseStock.get("1_2_1001")?.base_stock).toBe(7);
   });
 
   it("Escenario 7: Volver a la página anterior y comprobar que no se alteraron otros productos ni hay contaminación cruzada", async () => {

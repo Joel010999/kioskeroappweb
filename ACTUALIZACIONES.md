@@ -1,6 +1,16 @@
-# Actualizaciones — cierre QA (primera tanda)
+# Actualizaciones — cierre QA (segunda tanda)
 
 Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **No están desplegadas** en ningún ambiente todavía.
+
+- **QA-031 — stock base valida catálogo**: `upsertBranchBaseStock` verifica que el artículo exista en `products_raw` de la sucursal (`is_present`) antes de guardar; si no existe responde "El artículo no existe en el catálogo de la sucursal."
+- **QA-032 — exportación y migraciones robustas**: la descarga completa de reposición trae las páginas en lotes de máximo 2 requests simultáneos; `migrate.mjs` toma un advisory lock de transacción para corridas concurrentes y el pool tiene `statement_timeout` de 30s; migración `027` agrega índice único de un solo source activo por sucursal; las reglas de abastecimiento listan todo el catálogo presente con LEFT JOIN (producto sin regla = UNDEFINED, y los conteos lo incluyen).
+- **QA-035 — comodines literales en búsquedas**: `%`, `_` y `!` del texto buscado se escapan (`escapeLikePattern` + `ILIKE ... ESCAPE '!'`) en dashboard, demanda, reposición semanal, stock base y reglas de abastecimiento — buscar "50%" ya no actúa como comodín.
+- **QA-036 — JSON, PII, Excel y timing de login**: todos los handlers parsean el body con `parseJsonObject` (JSON roto/array/null responde 400, no 500); los eventos de pedido ya no exponen el email del actor; las planillas exportadas sanitizan celdas que empiezan con `=`, `+`, `-`, `@` (anti formula-injection) y los nombres de archivo se sanea contra caracteres inválidos de Windows; el login siempre ejecuta una verificación scrypt (hash dummy para emails inexistentes) para no filtrar usuarios por tiempo de respuesta.
+- **QA-041/048 — dashboard y fechas**: se quita texto interno de "ampliación de API"; los botones de atención filtran el stock por el primer artículo de la señal (o quedan deshabilitados si no hay); el selector de depósito lista los depósitos reales (`available_depos`) en vez de hardcodear "2"; los meses por nombre calculan su último día por año (febrero 2028 → 29); vaciar un input de fecha conserva la fecha previa en vez de disparar un período vacío; la explicación de reposición usa el día de semana real de la fecha de planificación (no siempre "sábado"); y los controles táctiles auditados de stock base, reglas y navegación suben a 44px.
+
+# Actualizaciones — cierre QA (primera tanda)
+
+Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **Desplegadas y validadas en staging** (commit `e55fae0`); todavía **no están en producción**.
 
 - **QA-021 — preparación sin prellenar**: al iniciar la preparación, `prepared_quantity` arranca en 0 (antes se copiaba lo pedido) — el depósito declara lo que realmente preparó; `approved_quantity` sí arranca en lo pedido como punto de partida.
 - **QA-022 — permisos granulares por local**: solo el punto de venta origen puede editar notas/ítems, confirmar y cancelar sus pedidos (`canEditOriginOrder`/`canConfirmOrder`/`canCancelOrder`). El depósito puede verlos, prepararlos y despacharlos, pero ya no puede modificarlos ni cancelarlos (antes `canModifyOrder` delegaba en `canViewOrder`).

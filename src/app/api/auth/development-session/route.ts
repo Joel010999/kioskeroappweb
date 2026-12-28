@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createDevelopmentSessionToken, AUTH_SESSION_COOKIE } from "@/server/auth/context";
 import { query } from "@/server/db/client";
 import { NotFoundError } from "@/server/auth/errors";
-import { RequestValidationError } from "@/server/validation/request";
+import { parseJsonObject, RequestValidationError } from "@/server/validation/request";
 import { apiResponse } from "../../dashboard/_shared";
 
 export const runtime = "nodejs";
@@ -45,8 +45,8 @@ const sessionCookieOptions = { httpOnly: true, sameSite: "lax", secure: false, p
 export async function POST(request: Request) {
   return apiResponse(async () => {
     assertDevelopmentSessionEnabled(request);
-    const body: unknown = await request.json();
-    const key = parseKey(body && typeof body === "object" && !Array.isArray(body) ? (body as { user?: unknown }).user : undefined);
+    const body = await parseJsonObject(request);
+    const key = parseKey(body.user);
     const token = await createSession(key);
     const response = NextResponse.json({ user: key });
     response.cookies.set(AUTH_SESSION_COOKIE, token, sessionCookieOptions);

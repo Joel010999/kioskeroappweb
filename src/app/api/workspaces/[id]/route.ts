@@ -3,7 +3,7 @@ import { getAuthorizedScope } from "@/server/auth/scope";
 import { getWorkspace, saveWorkspaceItems } from "@/server/workspaces/repository";
 import { generatePedidoExcel, OrderExportRow } from "@/server/workspaces/excel";
 import { apiResponse } from "@/app/api/dashboard/_shared";
-import { RequestValidationError } from "@/server/validation/request";
+import { parseJsonObject, RequestValidationError } from "@/server/validation/request";
 import { query } from "@/server/db/client";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 
 export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   return apiResponse(async () => {
-    const input = await request.json();
+    const input = (await parseJsonObject(request)) as { branch_id?: unknown; items?: { articleId: number; requestedQuantity: number; stockDepositoSnapshot?: number; stockRealAtCreation?: number; category?: string }[] };
     const branchId = String(input.branch_id);
     if (!branchId) throw new RequestValidationError("branch_id is required");
 
@@ -36,7 +36,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     
     await saveWorkspaceItems({
       workspaceId: Number(id),
-      items: input.items
+      items: input.items ?? []
     });
     
     return { success: true };

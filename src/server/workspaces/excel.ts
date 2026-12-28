@@ -1,4 +1,5 @@
 import * as xlsx from "xlsx";
+import { sanitizeSheetCells } from "@/features/excel/sanitize";
 import { compareRubros } from "@/server/catalog/rubros";
 
 export type DepotStockRow = {
@@ -80,7 +81,7 @@ export function generatePedidoExcel(items: OrderExportRow[]): Buffer {
     }
   }
   
-  const ws = xlsx.utils.aoa_to_sheet(wsData);
+  const ws = xlsx.utils.aoa_to_sheet(sanitizeSheetCells(wsData));
   const wb = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(wb, ws, "Pedido");
   

@@ -1,5 +1,5 @@
 import { confirmInternalReplenishment } from "@/server/orders/internal-replenishment";
-import { RequestValidationError, parseOptionalCalendarDate, parseOptionalPositiveInteger } from "@/server/validation/request";
+import { parseJsonObject, RequestValidationError, parseOptionalCalendarDate, parseOptionalPositiveInteger } from "@/server/validation/request";
 import { apiResponse } from "../../../dashboard/_shared";
 import { getAuthorizedScope } from "@/server/auth/scope";
 import { getSourceForBranch } from "@/server/auth/sources";
@@ -9,8 +9,7 @@ import { canConfirmReplenishment } from "@/server/auth/policies";
 
 export const runtime = "nodejs";
 export async function POST(request: Request) { return apiResponse(async () => {
-  const body: unknown = await request.json(); if (!body || typeof body !== "object" || Array.isArray(body)) throw new RequestValidationError("Request body must be an object.");
-  const input = body as { branch_id?: unknown; planning_date?: unknown; items?: unknown; idempotency_token?: unknown; supplier?: unknown; target_supplier?: unknown };
+  const input = (await parseJsonObject(request)) as { branch_id?: unknown; planning_date?: unknown; items?: unknown; idempotency_token?: unknown; supplier?: unknown; target_supplier?: unknown };
   const branchId = parseOptionalPositiveInteger(String(input.branch_id ?? ""), "branch_id"); const planningDate = parseOptionalCalendarDate(typeof input.planning_date === "string" ? input.planning_date : null, "planning_date");
   const idempotencyToken = typeof input.idempotency_token === "string" ? input.idempotency_token : null;
   const rawSupplier = input.supplier ?? input.target_supplier;

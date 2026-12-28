@@ -9,7 +9,7 @@ import { resolveProductPresentation } from "@/server/catalog/presentations";
 
 type OrderRow = { id: string; order_number?: string | number | null; organization_id: number | null; source_id: string; branch_id: number; status: OrderStatus; created_by: string | null; created_at: string; updated_at: string; confirmed_by: string | null; confirmed_at: string | null; completed_at: string | null; notes: string; order_type: string; origin_branch_id: number | null; destination_branch_id: number | null; planning_date: string | null; target_supplier: string | null; item_count: string; requested_units: string; approved_units: string; prepared_units: string; dispatched_units: string; received_units: string };
 type ItemRow = { id: string; order_id: string; article_id: number; product_name_snapshot: string; suggested_quantity: string | null; requested_quantity: string; stock_at_creation: string; stock_target_at_creation: string | null; confidence_at_creation: string; status_at_creation: string; weekly_demand_at_creation: string | null; planning_date_at_creation: string | null; supplier_code_snapshot: string | null; classification_code_snapshot: string | null; unit_measure_snapshot: string | null; package_units_snapshot?: string | null; bulto_catalog?: string | null; stock_depot?: string | null; approved_quantity: string | null; prepared_quantity: string | null; dispatched_quantity: string | null; received_quantity: string | null; created_at: string; updated_at: string };
-type EventRow = { id: string; order_id: string; event_type: OrderEventType; user_id: string | null; actor_name: string | null; actor_email: string | null; metadata: Record<string, unknown>; created_at: string };
+type EventRow = { id: string; order_id: string; event_type: OrderEventType; user_id: string | null; actor_name: string | null; metadata: Record<string, unknown>; created_at: string };
 
 export type OrderItem = Omit<ItemRow, "id" | "order_id" | "suggested_quantity" | "requested_quantity" | "stock_at_creation" | "stock_target_at_creation" | "weekly_demand_at_creation" | "approved_quantity" | "prepared_quantity" | "dispatched_quantity" | "received_quantity" | "stock_depot"> & {
   id: number;
@@ -251,7 +251,7 @@ export async function getOrder(scope: Scope, orderId: number) {
        WHERE oi.order_id = $1`,
       [actualOrderId, scope.organizationId ?? null],
     ),
-    query<EventRow>("SELECT e.*, u.name AS actor_name, u.email AS actor_email FROM order_events e LEFT JOIN users u ON u.id::text=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at, e.id", [actualOrderId]),
+    query<EventRow>("SELECT e.*, u.name AS actor_name FROM order_events e LEFT JOIN users u ON u.id::text=e.user_id WHERE e.order_id=$1 ORDER BY e.created_at, e.id", [actualOrderId]),
   ]);
   const mappedItems = items.rows.map(mapItem);
   mappedItems.sort(compareByRubroAndProduct);

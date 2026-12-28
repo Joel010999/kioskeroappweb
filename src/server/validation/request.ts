@@ -70,6 +70,19 @@ function addDays(date: Date, days: number): Date {
   return next;
 }
 
+/** Escapa comodines de LIKE/ILIKE con el carácter ESCAPE '!' para que una
+ *  búsqueda del usuario con %, _ o ! se trate siempre como texto literal. */
+export function escapeLikePattern(value: string): string {
+  return value.replaceAll("!", "!!").replaceAll("%", "!%").replaceAll("_", "!_");
+}
+
+/** Lee el body como JSON y exige que sea un objeto plano: JSON roto, null,
+ *  array o escalar responden 400 en vez de explotar como 500. */
+export async function parseJsonObject(request: Request): Promise<Record<string, unknown>> {
+  try { const value: unknown = await request.json(); if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(); return value as Record<string, unknown>; }
+  catch { throw new RequestValidationError("Request body must be a JSON object."); }
+}
+
 export function parsePeriod(searchParams: URLSearchParams): Period {
   const fromValue = searchParams.get("from");
   const toValue = searchParams.get("to");

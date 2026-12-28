@@ -10,6 +10,7 @@ import { canConfirmReplenishment } from "@/server/auth/policies";
 import { ForbiddenError } from "@/server/auth/errors";
 import { apiResponse } from "../dashboard/_shared";
 import {
+  parseJsonObject,
   parseOptionalCalendarDate,
   parseOptionalPositiveInteger,
   RequestValidationError,
@@ -38,10 +39,7 @@ export async function GET(request: Request) {
 
 export async function PUT(request: Request) {
   return apiResponse(async () => {
-    const body: unknown = await request.json();
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw new RequestValidationError("Request body must be an object.");
-    }
+    const body = await parseJsonObject(request);
     const input = body as {
       branch_id?: unknown;
       article_id?: unknown;

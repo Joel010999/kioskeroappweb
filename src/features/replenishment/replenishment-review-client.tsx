@@ -15,6 +15,7 @@ import {
 import { isSinRubro } from "@/server/catalog/rubros";
 import { getNextPlanningSaturday } from "@/server/analytics/weekly-replenishment-rules";
 import { buildCompleteSelection } from "@/features/replenishment/complete-selection";
+import { mapWithConcurrency } from "@/features/replenishment/export-batch";
 import { ExcelImportModal } from "@/features/orders/excel-import-modal";
 import { BrandLogo } from "@/features/navigation/brand-logo";
 
@@ -1026,12 +1027,12 @@ export function ReplenishmentReviewClient({
         if (data.total <= data.items.length && data.page === 1) {
           allItems = data.items;
         } else {
-          // Fetch all pages with page_size=100 concurrently
+          // QA-032: lotes de máximo 2 fetches simultáneos para no saturar el servidor.
           const pageSize = 100;
           const totalPages = Math.ceil(data.total / pageSize);
-          const promises = [];
+          const pages = Array.from({ length: totalPages }, (_, i) => i + 1);
 
-          for (let p = 1; p <= totalPages; p++) {
+          const results = await mapWithConcurrency(pages, 2, async (p) => {
             const params = new URLSearchParams({
               branch_id: branchId,
               planning_date: planningDate,
@@ -1044,18 +1045,13 @@ export function ReplenishmentReviewClient({
             if (rubro) params.set("rubro", rubro);
             if (supplier) params.set("supplier", supplier);
 
-            promises.push(
-              fetch(`/api/replenishment/weekly?${params.toString()}`)
-                .then((res) => {
-                  if (!res.ok)
-                    throw new Error("Error al consultar productos para exportar");
-                  return res.json();
-                })
-                .then((json) => (json.items as Item[]) || []),
-            );
-          }
+            const res = await fetch(`/api/replenishment/weekly?${params.toString()}`);
+            if (!res.ok)
+              throw new Error("Error al consultar productos para exportar");
+            const json = await res.json();
+            return (json.items as Item[]) || [];
+          });
 
-          const results = await Promise.all(promises);
           for (const pageItems of results) {
             allItems.push(...pageItems);
           }

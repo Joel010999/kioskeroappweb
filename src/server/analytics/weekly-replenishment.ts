@@ -14,6 +14,7 @@ import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
 import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
 import { sqlNonMerchandiseMatch } from "@/server/catalog/non-merchandise";
 import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
+import { escapeLikePattern } from "@/server/validation/request";
 
 export const WEEKLY_REPLENISHMENT_WEEKS = 6;
 export const REPLENISHMENT_HISTORY_WEEKS = 104;
@@ -610,7 +611,7 @@ function buildWeeklyReplenishmentQuery(params: {
         ELSE GREATEST(0, target_stock_calc - GREATEST(0, stock_current) - pending_order_quantity) END AS suggested_quantity
       FROM items
     ) decisions
-    WHERE ($6::text IS NULL OR description ILIKE $6 OR article_id::text ILIKE $6 OR supplier_code ILIKE $6 OR classification_code ILIKE $6 OR rubro ILIKE $6)
+    WHERE ($6::text IS NULL OR description ILIKE $6 ESCAPE '!' OR article_id::text ILIKE $6 ESCAPE '!' OR supplier_code ILIKE $6 ESCAPE '!' OR classification_code ILIKE $6 ESCAPE '!' OR rubro ILIKE $6 ESCAPE '!')
       AND ($7::text IS NULL OR status = $7)
       ${params.activeClause} ${params.filterClause} ${params.rubroClause} ${params.supplierClause}
     ORDER BY ${params.sortClause}, article_id ASC
@@ -647,7 +648,7 @@ export async function getWeeklyReplenishment(options: {
     options.scope.sourceId,
     options.scope.branchId,
     options.depotSourceId,
-    options.search ? `%${options.search}%` : null,
+    options.search ? `%${escapeLikePattern(options.search)}%` : null,
     options.status ?? null,
     options.limit,
     options.offset,

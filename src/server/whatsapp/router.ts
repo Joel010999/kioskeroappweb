@@ -174,20 +174,20 @@ export function resolvePeriodFromText(
 ): { period?: Period; periodType?: ParsedSlots["periodType"]; label?: string } {
   const clean = cleanText(text);
 
-  const monthsMap: Record<string, { month: number; days: number }> = {
-    enero: { month: 1, days: 31 },
-    febrero: { month: 2, days: 28 }, // 2026 is not leap
-    marzo: { month: 3, days: 31 },
-    abril: { month: 4, days: 30 },
-    mayo: { month: 5, days: 31 },
-    junio: { month: 6, days: 30 },
-    julio: { month: 7, days: 31 },
-    agosto: { month: 8, days: 31 },
-    septiembre: { month: 9, days: 30 },
-    setiembre: { month: 9, days: 30 },
-    octubre: { month: 10, days: 31 },
-    noviembre: { month: 11, days: 30 },
-    diciembre: { month: 12, days: 31 },
+  const monthsMap: Record<string, { month: number }> = {
+    enero: { month: 1 },
+    febrero: { month: 2 },
+    marzo: { month: 3 },
+    abril: { month: 4 },
+    mayo: { month: 5 },
+    junio: { month: 6 },
+    julio: { month: 7 },
+    agosto: { month: 8 },
+    septiembre: { month: 9 },
+    setiembre: { month: 9 },
+    octubre: { month: 10 },
+    noviembre: { month: 11 },
+    diciembre: { month: 12 },
   };
 
   // Specific named month: "septiembre", "octubre 2026", etc.
@@ -197,8 +197,9 @@ export function resolvePeriodFromText(
       const yearMatch = clean.match(/\b(202\d)\b/);
       const year = yearMatch ? Number(yearMatch[1]) : referenceDate.getUTCFullYear();
       const monthStr = String(info.month).padStart(2, "0");
+      const lastDay = new Date(Date.UTC(year, info.month, 0)).getUTCDate();
       const from = `${year}-${monthStr}-01`;
-      const to = `${year}-${monthStr}-${String(info.days).padStart(2, "0")}`;
+      const to = `${year}-${monthStr}-${String(lastDay).padStart(2, "0")}`;
       const capitalized = name.charAt(0).toUpperCase() + name.slice(1);
       return {
         period: buildPeriod(from, to),

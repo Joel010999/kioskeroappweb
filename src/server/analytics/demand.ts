@@ -4,6 +4,7 @@ import { isUndefinedRelationError } from "@/server/catalog/history-cutoffs";
 import type { SuggestionConfidence, SuggestionStatus } from "./demand-rules";
 import { sqlSafeFedepoDateCast, sqlSafeFedepoTimestampCast } from "@/server/catalog/alegon-data-guards";
 import { netSalesRowSql, signedQuantitySql } from "./signed-quantity";
+import { escapeLikePattern } from "@/server/validation/request";
 
 export { suggestionConfidences, suggestionStatuses } from "./demand-rules";
 export type { SuggestionConfidence, SuggestionStatus } from "./demand-rules";
@@ -91,7 +92,7 @@ function buildSuggestionsSql(includeCutoffsTable: boolean, limitParameter: strin
       CASE WHEN current_stock < 0 OR history_months < 3 OR stock_target IS NULL THEN NULL ELSE GREATEST(0, stock_target - current_stock) END AS suggested_quantity,
       confidence, status, history_months, max_monthly_demand, COUNT(*) OVER() AS total_rows
     FROM decisions
-    WHERE ($4::text IS NULL OR product_name ILIKE $4 OR article_id::text ILIKE $4)
+    WHERE ($4::text IS NULL OR product_name ILIKE $4 ESCAPE '!' OR article_id::text ILIKE $4 ESCAPE '!')
       AND ($5::text IS NULL OR status = $5) AND ($6::text IS NULL OR confidence = $6)
       AND ($7::integer[] IS NULL OR article_id = ANY($7))
     ORDER BY CASE status WHEN 'SUGGESTION_AVAILABLE' THEN 0 WHEN 'IRREGULAR_DEMAND' THEN 1 WHEN 'MANUAL_REVIEW' THEN 2 WHEN 'NO_SUGGESTION' THEN 3 ELSE 4 END, suggested_quantity DESC NULLS LAST, article_id ASC
@@ -103,7 +104,7 @@ export async function getSuggestions(
   scope: Scope,
   options: { search?: string; status?: SuggestionStatus; confidence?: SuggestionConfidence; articleIds?: number[]; limit: number; offset: number },
 ) {
-  const values: unknown[] = [...scopeValues(scope), options.search ? `%${options.search}%` : null, options.status ?? null, options.confidence ?? null, options.articleIds?.length ? options.articleIds : null];
+  const values: unknown[] = [...scopeValues(scope), options.search ? `%${escapeLikePattern(options.search)}%` : null, options.status ?? null, options.confidence ?? null, options.articleIds?.length ? options.articleIds : null];
   const limitParameter = `$${values.push(options.limit)}`;
   const offsetParameter = `$${values.push(options.offset)}`;
   type SuggestionSqlRow = {

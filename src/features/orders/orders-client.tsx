@@ -42,7 +42,6 @@ type Event = {
   created_at: string;
   user_id: string | null;
   actor_name?: string | null;
-  actor_email?: string | null;
 };
 type Order = {
   id: number;

@@ -34,24 +34,24 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 028 | PARCIAL | Backend acepta sucursal autorizada y algunas pantallas listan membresías; falta recertificar UI multi-sucursal completa. No se requiere rol global. |
 | 029 | CERRADO | Parsing estricto, miles/bultos, post-cancelación, autenticación y límites de archivo están cubiertos. |
 | 030 | CERRADO | Paginación, stock negativo, articleId, frescura y enrutamiento del bot tienen regresiones específicas. |
-| 031 | PARCIAL | Baileys agrupa lecturas; siguen faltando lock global del runner, unicidad de source activo y revisión de migraciones históricas. |
-| 032 | PARCIAL | Parte de integridad/activos fue corregida; siguen sin `statement_timeout` y exportación web usa `Promise.all` sin cota. |
+| 031 | PARCIAL | Baileys agrupa lecturas, el runner usa advisory lock y `sources` impide duplicados activos; queda documentar/sustituir el riesgo de migraciones históricas destructivas. |
+| 032 | CERRADO | Exportación limita concurrencia, PostgreSQL tiene `statement_timeout`, stock base valida catálogo, reglas incluyen artículos nuevos y Dashboard filtra activos. |
 | 033 | CERRADO | Login valida `returnTo` local, maneja error de red y libera loading en `finally`. |
 | 034 | ABIERTO | Persisten estados falsos, cancelación sin confirmación y varias inconsistencias del detalle de pedidos/base stock. |
-| 035 | ABIERTO | `%`, `_` y `\` siguen actuando como comodines en dashboard, stock base, supply rules y reposición. |
-| 036 | PARCIAL | Template exige sesión y dependencias fueron saneadas; faltan sanitización Excel uniforme, JSON 400 uniforme, ocultar email y timing homogéneo. |
+| 035 | CERRADO | `%`, `_` y el carácter de escape se tratan como texto literal en dashboard, demanda, stock base, reglas y reposición. |
+| 036 | CERRADO | JSON inválido responde 400, Excel y filenames se sanitizan, no se expone email y login ejecuta un scrypt uniforme. |
 | 037 | PARCIAL | Pendientes descuentan y filtran tipo; faltan exposición de comprometido de Depósito y correcciones del detector de cortes. |
 | 038 | PARCIAL | `Bulto=1`, coma decimal y aliases Kg/Litro/Mililitro están corregidos; catálogo de proveedores sigue hardcodeado. |
 | 039 | PARCIAL | Excel incluye “Revisión Manual”; faltan paridad de fechas/totales y limpieza de estado del modal. |
 | 040 | PARCIAL | Varias consultas del bot fueron corregidas; siguen pendientes cola por remitente, cache acotada y recertificación de comandos documentados. |
-| 041 | ABIERTO | Texto interno sigue visible, acciones no aplican filtros y quedan casos de fecha/sucursal hardcodeados. |
+| 041 | CERRADO | Se quitó texto interno, acciones filtran por artículo, depósitos son dinámicos y limpiar una fecha no dispara un período inválido. |
 | 042 | PARCIAL | `parsePeriod` limita a 366 días; faltan optimizaciones SQL/N+1 documentadas. |
 | 043 | CERRADO | Confirmación usa advisory lock y token estable por apertura del modal. |
 | 044 | CERRADO | Backtest usa cobertura real de 20 días; dos años se aplican solo al caso estacional ganador. |
 | 045 | ABIERTO | Persisten tests estructurales/mocks y falta E2E real de los controles críticos. |
 | 046 | CERRADO | Template Excel requiere sesión y scope autorizado. |
 | 047 | ABIERTO | Código legacy y documentación histórica obsoleta siguen presentes; falta revisar script de provisión. |
-| 048 | PARCIAL | Navegación mobile corregida; quedan targets táctiles, nombres de archivo y fechas hardcodeadas. |
+| 048 | CERRADO | Navegación y targets táctiles corregidos; filenames seguros, meses bisiestos y día de planificación derivados del calendario. |
 | 049 | CERRADO | Pedidos pendientes descuentan por estado, remanente y sucursal. |
 | 050 | CERRADO | `base_stock` es piso `MAX(demanda, base_stock)`; cero significa piso cero, no “no pedir”. |
 | 051 | PARCIAL | Múltiples pedidos y duplicados Excel están cerrados; cancelar `IN_PREPARATION` sigue sin definición/implementación. |
@@ -59,8 +59,8 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 
 ## Conteo inicial
 
-- `CERRADO`: 29
-- `PARCIAL`: 15
-- `ABIERTO`: 8
+- `CERRADO`: 34
+- `PARCIAL`: 12
+- `ABIERTO`: 6
 
 El conteo es una línea base de trabajo, no una certificación final. Cada fila parcial/abierta debe pasar a cerrado con prueba automatizada y, cuando sea una interacción, evidencia de navegador en staging.
