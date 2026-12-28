@@ -69,3 +69,9 @@ describe("QA-041 touch targets reach 44px on audited controls", () => {
     expect(globalsCss).toContain(selector);
   });
 });
+
+describe("QA-024 supply filter chips wrap instead of overflowing", () => {
+  it("review-summary inside supply filters wraps and can shrink", () => {
+    expect(globalsCss).toContain(".supply-filter-group .review-summary { padding:0; flex:1 1 0%; min-width:0; flex-wrap:wrap; overflow:visible; }");
+  });
+});

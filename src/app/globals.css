@@ -975,7 +975,7 @@ h1,h2,.period-bar h1,.orders-intro h1,.review-heading h1,.dashboard-action-head 
 .supply-filter-group { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .8rem; }
 .supply-filter-group + .supply-filter-group { border-top:1px solid var(--line); padding-top:.65rem; }
 .supply-filter-label { flex:none; min-width:128px; color:var(--muted); font-size:.72rem; font-weight:760; letter-spacing:.06em; text-transform:uppercase; }
-.supply-filter-group .review-summary { padding:0; flex:1; }
+.supply-filter-group .review-summary { padding:0; flex:1 1 0%; min-width:0; flex-wrap:wrap; overflow:visible; }
 .supply-filter-group .review-summary button { min-height:44px; }
 .supply-filter-hint { flex-basis:100%; margin-left:calc(128px + .8rem); color:var(--muted); font-size:.76rem; }
 .supply-mode-select { min-height:44px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); padding:.3rem .5rem; font-size:.8rem; font-weight:700; cursor:pointer; transition:border-color .16s ease,box-shadow .16s ease; }
