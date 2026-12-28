@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const AUTH_SESSION_COOKIE = "quiosquero_session";
-const protectedPrefixes = ["/dashboard", "/replenishment", "/base-stock", "/orders", "/supply-rules", "/workspaces"];
+const protectedPrefixes = ["/dashboard", "/replenishment", "/base-stock", "/orders", "/supply-rules"];
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 // El proxy más cercano a Next agrega su valor al final de la lista — el último no
@@ -42,4 +42,4 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/dashboard/:path*", "/replenishment/:path*", "/base-stock/:path*", "/orders/:path*", "/supply-rules/:path*", "/workspaces/:path*", "/api/:path*"] };
+export const config = { matcher: ["/dashboard/:path*", "/replenishment/:path*", "/base-stock/:path*", "/orders/:path*", "/supply-rules/:path*", "/api/:path*"] };

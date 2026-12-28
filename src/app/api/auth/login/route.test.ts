@@ -30,7 +30,8 @@ const loginRequest = (email: string) =>
 describe("POST /api/auth/login — timing uniforme", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    isRateLimited.mockReturnValue(false);
+    isRateLimited.mockResolvedValue(false);
+    recordLoginAttempt.mockResolvedValue(false);
     verifyPassword.mockResolvedValue(false);
   });
 
@@ -51,5 +52,28 @@ describe("POST /api/auth/login — timing uniforme", () => {
     expect(verifyPassword).toHaveBeenCalledWith("cualquiera", "scrypt$salt$real");
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "INVALID_CREDENTIALS" });
+  });
+
+  it("returns 429 before querying users when the persisted limiter says the IP is blocked", async () => {
+    isRateLimited.mockResolvedValue(true);
+
+    const response = await POST(loginRequest("bloqueado@test.local"));
+
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "TOO_MANY_ATTEMPTS" });
+    expect(query).not.toHaveBeenCalled();
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(recordLoginAttempt).not.toHaveBeenCalled();
+  });
+
+  it("uses the transactional insert result as the final decision for concurrent attempts", async () => {
+    query.mockResolvedValue({ rows: [] });
+    recordLoginAttempt.mockResolvedValue(true);
+
+    const response = await POST(loginRequest("carrera@test.local"));
+
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: "TOO_MANY_ATTEMPTS" });
+    expect(recordLoginAttempt).toHaveBeenCalled();
   });
 });

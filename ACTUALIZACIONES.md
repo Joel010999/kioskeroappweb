@@ -1,3 +1,10 @@
+# Actualizaciones — cierre de auditoría (legacy y rate limiting persistente)
+
+Cambios implementados en la rama `desarrollo`. **No están desplegados** en ningún ambiente todavía.
+
+- **QA-013/QA-027 — retiro de flujos legacy divergentes**: se eliminaron `/orders/suggestions`, `/api/orders/suggestions`, `/workspaces`, `/api/workspaces` y el repositorio legacy de workspaces. La reposición vigente es `/replenishment` + `/orders` con el motor semanal. El parser del Excel de stock de depósito se conserva en `src/server/deposit/excel.ts` porque lo usa la carga vigente `/api/snapshots`; la generación Excel exclusiva de workspaces se eliminó. Para reasignar códigos manualmente al importar pedidos, el modal ahora usa el endpoint mínimo `GET /api/catalog/article`, que valida el artículo contra `products_raw` de la sucursal autorizada sin exponer sugerencias legacy.
+- **QA-015 — rate limiting de login persistente**: los intentos fallidos por IP se guardan en PostgreSQL (`auth_rate_limits`, migración `028_auth_rate_limits.sql`) en vez de memoria de proceso. El contador sobrevive deploys y es compartido si hay más de una instancia; la ventana sigue siendo 10 minutos y máximo 10 intentos. Cada registro limpia timestamps fuera de ventana en la misma transacción, sin job de mantenimiento. La migración 028 es obligatoria antes del deploy.
+
 # Actualizaciones — cierre QA (segunda tanda)
 
 Correcciones de la matriz de hallazgos implementadas en la rama `desarrollo`. **No están desplegadas** en ningún ambiente todavía.

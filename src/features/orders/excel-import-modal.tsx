@@ -159,18 +159,20 @@ export function ExcelImportModal({
 
     try {
       // Consultar datos de producto para el nuevo código
-      const res = await fetch(`/api/orders/suggestions?article_id=${newId}&branch_id=${branchId}`);
-      const data = await res.json();
-      if (res.ok && data.rows && data.rows.length > 0) {
-        const prod = data.rows[0];
+      const res = await fetch(`/api/catalog/article?article_id=${newId}&branch_id=${branchId}`);
+      const prod = await res.json();
+      if (res.ok) {
         setEditedItems((prev) => {
           const copy = [...prev];
+          const isActive = prod.is_active === true;
           copy[index] = {
             ...copy[index],
             articleId: prod.article_id,
-            catalogDescription: prod.product_name || `Artículo #${prod.article_id}`,
-            status: "VALID",
-            message: `Asociado manualmente al código ${prod.article_id}`,
+            catalogDescription: prod.description || `Artículo #${prod.article_id}`,
+            status: isActive ? "VALID" : "ERROR_INACTIVE",
+            message: isActive
+              ? `Asociado manualmente al código ${prod.article_id}`
+              : "Producto inactivo en Alegón: no puede importarse",
           };
           return copy;
         });

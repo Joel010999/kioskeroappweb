@@ -1,56 +1,78 @@
+import { query, withTransaction } from "@/server/db/client";
+
 /**
- * QA-016: rate limiting en memoria para endpoints sensibles (login).
- * Sin límite, el login era vulnerable a fuerza bruta online contra las contraseñas
- * de los operarios — confirmado en la auditoría como ausencia total de protección.
+ * QA-015: rate limiting persistente para endpoints sensibles (login).
+ * Sin límite compartido, el login era vulnerable a fuerza bruta online y un deploy
+ * o una segunda instancia reiniciaba/dividía los contadores en memoria.
  *
- * Implementación deliberadamente simple: ventana deslizante en memoria por clave.
- * Alcance honesto: suficiente para desplegar en una instancia única (Railway corre
- * un proceso). En multi-instancia el límite sería por instancia — se documenta como
- * limitación conocida; la alternativa correcta sería una store compartida (Redis/DB).
+ * La store es PostgreSQL (`auth_rate_limits`, migración 028), compartida por todas
+ * las instancias de la aplicación. Implementación deliberadamente simple para el
+ * volumen bajo de login: ventana deslizante de timestamps por clave. Cada escritura
+ * filtra los intentos fuera de ventana, así que no hace falta un job de limpieza;
+ * pueden quedar filas de claves que no vuelven, pero son una fila pequeña por IP.
  */
 
-type Bucket = { attempts: number[] };
-
-const buckets = new Map<string, Bucket>();
 const WINDOW_MS = 10 * 60 * 1000; // 10 minutos
 const MAX_ATTEMPTS = 10; // 10 intentos por ventana por clave
 
-// Limpieza periódica para no acumular claves muertas en procesos longevos.
-const SWEEP_INTERVAL_MS = 30 * 60 * 1000;
-let lastSweep = Date.now();
+type RateLimitRow = { attempts: unknown };
 
-function sweep(now: number) {
-  if (now - lastSweep < SWEEP_INTERVAL_MS) return;
-  lastSweep = now;
-  for (const [key, bucket] of buckets) {
-    bucket.attempts = bucket.attempts.filter((t) => now - t < WINDOW_MS);
-    if (bucket.attempts.length === 0) buckets.delete(key);
+function attemptTimestampMs(value: unknown): number | null {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
   }
+  if (typeof value === "string") {
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  // Facilita tests de comportamiento con timestamps numéricos; PostgreSQL devuelve Date[].
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return null;
+}
+
+function attemptsWithinWindow(attempts: unknown, now: number): number[] {
+  if (!Array.isArray(attempts)) return [];
+  return attempts
+    .map(attemptTimestampMs)
+    .filter((ms): ms is number => ms !== null && now - ms < WINDOW_MS);
 }
 
 /** Registra un intento y devuelve true si la clave EXCEDE el límite (debe rechazarse). */
-export function recordLoginAttempt(key: string, now = Date.now()): boolean {
-  sweep(now);
-  const bucket = buckets.get(key) ?? { attempts: [] };
-  bucket.attempts = bucket.attempts.filter((t) => now - t < WINDOW_MS);
-  const exceeded = bucket.attempts.length >= MAX_ATTEMPTS;
-  if (!exceeded) bucket.attempts.push(now);
-  buckets.set(key, bucket);
-  return exceeded;
+export async function recordLoginAttempt(key: string, now = Date.now()): Promise<boolean> {
+  return withTransaction(async (client) => {
+    // La fila se crea antes del SELECT FOR UPDATE para serializar también el primer
+    // intento concurrente de una misma IP. INSERT ON CONFLICT se bloquea hasta que la
+    // transacción que insertó la clave confirme; después el FOR UPDATE ordena writers.
+    await client.query(
+      "INSERT INTO auth_rate_limits (key) VALUES ($1) ON CONFLICT (key) DO NOTHING",
+      [key],
+    );
+    const result = await client.query<RateLimitRow>(
+      "SELECT attempts FROM auth_rate_limits WHERE key = $1 FOR UPDATE",
+      [key],
+    );
+
+    const recentAttempts = attemptsWithinWindow(result.rows[0]?.attempts, now);
+    const exceeded = recentAttempts.length >= MAX_ATTEMPTS;
+    const nextAttempts = exceeded ? recentAttempts : [...recentAttempts, now];
+
+    await client.query(
+      "UPDATE auth_rate_limits SET attempts = $2::timestamptz[], updated_at = now() WHERE key = $1",
+      [key, nextAttempts.map((ms) => new Date(ms))],
+    );
+
+    return exceeded;
+  });
 }
 
 /** Solo verifica sin registrar — para decidir antes de procesar credenciales. */
-export function isRateLimited(key: string, now = Date.now()): boolean {
-  sweep(now);
-  const bucket = buckets.get(key);
-  if (!bucket) return false;
-  bucket.attempts = bucket.attempts.filter((t) => now - t < WINDOW_MS);
-  return bucket.attempts.length >= MAX_ATTEMPTS;
-}
-
-/** Solo para tests. */
-export function resetRateLimits() {
-  buckets.clear();
+export async function isRateLimited(key: string, now = Date.now()): Promise<boolean> {
+  const result = await query<RateLimitRow>(
+    "SELECT attempts FROM auth_rate_limits WHERE key = $1",
+    [key],
+  );
+  return attemptsWithinWindow(result.rows[0]?.attempts, now).length >= MAX_ATTEMPTS;
 }
 
 export const LOGIN_RATE_LIMIT = { windowMs: WINDOW_MS, maxAttempts: MAX_ATTEMPTS };

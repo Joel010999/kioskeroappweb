@@ -5,7 +5,7 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | QA | Estado | Evidencia o pendiente actual |
 |---|---|---|
 | 001 | CERRADO | El endpoint web de pairing fue eliminado; devuelve 404. Vinculación solo por infraestructura. |
-| 002 | PARCIAL | Página y API exigen `WAREHOUSE_OPERATOR`; la carga manual aún escribe snapshots que no alimentan el stock vivo y conserva texto operativo engañoso. |
+| 002 | DOCUMENTADO | Autorización cerrada (`WAREHOUSE_OPERATOR`). Decisión del usuario 2026-12-28: dejar la carga manual como está y revisarla con Lorenzo. Evidencia: el pipeline automático alimenta `stock_levels_raw` del depósito a diario (1.084 artículos con saldo positivo en branch 1 al 2026-12-26); las 21 cargas manuales en producción escriben snapshots huérfanos que no alimentan la reposición y el texto "las existencias quedaron actualizadas" es engañoso. Pendiente con Lorenzo: confirmar si la carga manual debe eliminarse, conectarse al stock vivo o reetiquetarse. |
 | 003 | CERRADO | Logout revoca todas las sesiones mediante `session_invalidated_at` e `iat`. |
 | 004 | CERRADO | El remitente se autoriza antes de descargar/transcribir audio; test `qa004-audio-auth`. |
 | 005 | CERRADO | Pedidos usan organización de sesión; bot exige `DASHBOARD_ORGANIZATION_ID` sin fallback. |
@@ -16,9 +16,9 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 010 | CERRADO | Round-trip conserva cantidades e ignora `TOTAL/TOTALES`. |
 | 011 | CERRADO | Importación rechaza inexistentes, inactivos y proveedor directo incorrecto. |
 | 012 | CERRADO | Casts protegidos para `idarti`/`fedepo` y pruebas de datos sucios. |
-| 013 | ABIERTO | `/orders/suggestions` y `/workspaces` siguen activos aunque son flujos legacy divergentes. |
+| 013 | CERRADO | Páginas y APIs legacy `/orders/suggestions` y `/workspaces` eliminadas del build (verificado en `next build`); `parseDepotStockExcel` reubicado a `src/server/deposit/excel.ts` para el flujo vigente de snapshots. Tablas `order_workspaces*` huérfanas permanecen en DB sin referencias de código (limpieza destructiva pendiente de decisión). |
 | 014 | CERRADO | Orden, paginación, `SIN RUBRO` y período del fallback corregidos y probados. |
-| 015 | PARCIAL | Hay límite por IP, pero está en memoria y se reinicia por proceso/deploy; falta persistencia PostgreSQL compartida. |
+| 015 | CERRADO | Rate limiting persistente en PostgreSQL (`auth_rate_limits`, migración 028): ventana 10min/máx 10 intentos compartida entre instancias, transaccional con `FOR UPDATE`, decisión final ante carrera concurrente. Tests de login y QA-016 actualizados. |
 | 016 | CERRADO | Idempotencia se valida con scope de organización/sucursal y locks de confirmación. |
 | 017 | CERRADO | Next actualizado, SheetJS parcheado vendorado; `npm audit` informa 0 vulnerabilidades. |
 | 018 | PARCIAL | Headers y CSRF same-origin están activos; PostgreSQL aún usa `rejectUnauthorized:false`. |
@@ -30,7 +30,7 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 024 | CERRADO | CSS de tablas acotado y `/supply-rules` sin overflow confirmado en staging. |
 | 025 | PARCIAL | Pedido inexistente ya muestra error; falta recertificar edición vacía/onBlur y preservación de Despachado. |
 | 026 | CERRADO | 364 días, NC y unidades continuas `KG/KILO/L/LT/LTS/ML` están cubiertas; no aplican `CEIL` y la UI limita a dos decimales. |
-| 027 | ABIERTO | El motor legacy `/api/orders/suggestions` continúa expuesto y divergente del motor semanal. |
+| 027 | PARCIAL | Endpoint y UI legacy eliminados; el modal de importación ahora valida contra `/api/catalog/article`. Resta decidir el uso interno residual de `getSuggestions` (demand.ts) en `createOrder`/`addItem` del repositorio de pedidos — decisión funcional separada documentada. |
 | 028 | PARCIAL | Backend acepta sucursal autorizada y algunas pantallas listan membresías; falta recertificar UI multi-sucursal completa. No se requiere rol global. |
 | 029 | CERRADO | Parsing estricto, miles/bultos, post-cancelación, autenticación y límites de archivo están cubiertos. |
 | 030 | CERRADO | Paginación, stock negativo, articleId, frescura y enrutamiento del bot tienen regresiones específicas. |
@@ -76,3 +76,9 @@ Recorrido E2E en navegador real (Orca/Chromium, headless y desktop) contra stagi
 - Bandeja de depósito renderiza para usuario Depósito con navegación específica de rol.
 - Defecto encontrado y corregido en la recertificación: chips de filtros de `/supply-rules` no envolvían (`flex-wrap:nowrap` heredado) y desbordaban ~150px en 375px. Fix `d2f92d7` verificado en vivo: `flex-wrap:wrap`, ancho 295/375px.
 - Overflow horizontal medido en 375px sin desborde en `/dashboard`, `/replenishment`, `/base-stock`, `/orders`.
+
+## Definiciones de negocio verificadas (2026-12-28)
+
+- **Kilos/unidades continuas:** KG/KILO/L/LT/LTS/ML y variantes preservan decimales sin CEIL; UI muestra hasta 2 decimales con `Intl.NumberFormat` es-AR. Implementado — la duda cosmetic-restante (2 decimales fijos vs recortados) no afecta cálculo.
+- **Notas de crédito:** `NC_V`/`NC_F` descuentan unidades netas por período (QA-026). La vinculación nota↔factura original no aplica al cálculo porque el sistema opera sobre netos de ERP ya consolidado — verificar con Lorenzo solo si aparece un caso de doble-descuento.
+- **Sin proveedor:** pseudo-proveedor `__SIN_PROVEEDOR__`/`SIN_PROVEEDOR` tratado consistentemente en motor semanal (weekly-replenishment.ts:675), stock base (repository.ts:98), validación de importación Excel (excel-import.ts:531) y confirmación interna (internal-replenishment.ts). Artículos sin proveedor nunca matchean consultas de proveedor por nombre en el bot — comportamiento correcto.

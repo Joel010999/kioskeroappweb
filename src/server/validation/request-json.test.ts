@@ -7,6 +7,10 @@ const { getAuthorizedScope, getSourceForBranch, upsertBranchBaseStock } = vi.hoi
 }));
 vi.mock("@/server/auth/scope", () => ({ getAuthorizedScope }));
 vi.mock("@/server/auth/sources", () => ({ getSourceForBranch }));
+vi.mock("@/server/auth/rate-limit", () => ({
+  isRateLimited: vi.fn().mockResolvedValue(false),
+  recordLoginAttempt: vi.fn().mockResolvedValue(false),
+}));
 vi.mock("@/server/base-stock/repository", async () => {
   const actual = await vi.importActual<typeof import("@/server/base-stock/repository")>(
     "@/server/base-stock/repository",

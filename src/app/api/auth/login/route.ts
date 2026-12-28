@@ -23,7 +23,7 @@ export async function POST(request: Request) {
       request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       request.headers.get("x-real-ip") ||
       "unknown";
-    if (isRateLimited(ip)) return rateLimited();
+    if (await isRateLimited(ip)) return rateLimited();
 
     const input = (await parseJsonObject(request)) as { email?: unknown; password?: unknown };
     if (typeof input.email !== "string" || typeof input.password !== "string") throw new RequestValidationError("email and password are required.");
@@ -38,7 +38,9 @@ export async function POST(request: Request) {
     // hash dummy para no filtrar por timing si el email existe.
     const passwordValid = await verifyPassword(input.password, record?.password_hash ?? DUMMY_PASSWORD_HASH);
     if (!record || !record.organization_id || !passwordValid) {
-      recordLoginAttempt(ip);
+      // El chequeo previo puede quedar desactualizado ante requests concurrentes;
+      // el registro transaccional es la decisión final compartida entre instancias.
+      if (await recordLoginAttempt(ip)) return rateLimited();
       return invalidCredentials();
     }
     const secret = process.env.AUTH_SESSION_SECRET;

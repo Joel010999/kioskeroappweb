@@ -433,7 +433,7 @@ describe("Excel Export Module", () => {
     });
 
     it("preserves exact compatibility with original depot stock Excel parser", async () => {
-      const { parseDepotStockExcel } = await import("@/server/workspaces/excel");
+      const { parseDepotStockExcel } = await import("@/server/deposit/excel");
 
       // Build simulated depot excel with columns [id, descripcion, stock]
       const wsData = [
