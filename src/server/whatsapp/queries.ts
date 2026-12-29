@@ -48,8 +48,6 @@ export type ProductStockItem = {
   stockCentro: number | null;
   stockJardin: number | null;
   stockDepot: number | null;
-  depotSnapshotDate?: string;
-  depotSnapshotFilename?: string;
   isCentroCurrent?: boolean;
   isJardinCurrent?: boolean;
   isDepotCurrent?: boolean;
@@ -327,7 +325,6 @@ export async function queryProductStock(
         status: depotProv.freshnessLevel,
         sourceUpdatedAt: depotProv.lastUpdatedAt,
         isCurrent: depotProv.freshnessLevel === "CURRENT",
-        originalFilename: depotProv.originalFilename,
       },
     },
     queriedAt: now.toISOString(),
@@ -354,8 +351,6 @@ export async function queryProductStock(
         branchTarget === "CENTRO" || branchTarget === "JARDIN"
           ? null
           : (depotProv.freshnessLevel === "UNAVAILABLE" ? null : depotStock),
-      depotSnapshotDate: depotProv.historicalSnapshot?.uploadedAt || undefined,
-      depotSnapshotFilename: depotProv.historicalSnapshot?.originalFilename || undefined,
       centroProvenance: centroProv,
       jardinProvenance: jardinProv,
       depotProvenance: depotProv,
@@ -375,7 +370,7 @@ export async function queryProductStock(
 /**
  * Queries lowest stock products using existing getStock service and real branch filters.
  * Supports filtering by rubro or supplier when specified.
- * Falls back to latest processed depot snapshot if Depósito Central has no rows in stock_levels_raw.
+ * Uses only the automatic synchronization pipeline in stock_levels_raw for every branch.
  */
 export async function queryLowStock(
   branchTarget: BranchTarget = "ALL",
@@ -412,7 +407,6 @@ export async function queryLowStock(
         status: branchProv.freshnessLevel,
         sourceUpdatedAt: branchProv.lastUpdatedAt,
         isCurrent: branchProv.freshnessLevel === "CURRENT",
-        originalFilename: branchProv.originalFilename,
       },
     },
     queriedAt: now.toISOString(),
@@ -522,8 +516,8 @@ export async function queryLowStock(
 
 /**
  * Queries items available in Depósito Central that are out of stock or low in a retail branch.
- * Validates freshness: if Depósito snapshot is older than threshold (e.g. 48h) or absent,
- * does NOT confirm products as available.
+ * Validates freshness: if the automatic Depósito synchronization is older than the
+ * configured threshold or absent, does NOT confirm products as available.
  */
 export async function queryDepositAvailability(
   branchId: number = 2,
@@ -557,7 +551,6 @@ export async function queryDepositAvailability(
         status: depotProv.freshnessLevel,
         sourceUpdatedAt: depotProv.lastUpdatedAt,
         isCurrent: depotProv.freshnessLevel === "CURRENT",
-        originalFilename: depotProv.originalFilename,
       },
     },
     queriedAt: now.toISOString(),
@@ -706,7 +699,6 @@ export async function queryStockAlerts(
         status: branchProv.freshnessLevel,
         sourceUpdatedAt: branchProv.lastUpdatedAt,
         isCurrent: branchProv.freshnessLevel === "CURRENT",
-        originalFilename: branchProv.originalFilename,
       },
     },
     queriedAt: now.toISOString(),
@@ -786,7 +778,6 @@ export async function queryReplenishment(
         status: depotProv.freshnessLevel,
         sourceUpdatedAt: depotProv.lastUpdatedAt,
         isCurrent: depotProv.freshnessLevel === "CURRENT",
-        originalFilename: depotProv.originalFilename,
       },
     },
     queriedAt: now.toISOString(),
@@ -1398,7 +1389,6 @@ export async function queryCompleteInventory(options: {
         status: branchesProv[1].freshnessLevel,
         sourceUpdatedAt: branchesProv[1].lastUpdatedAt,
         isCurrent: branchesProv[1].freshnessLevel === "CURRENT",
-        originalFilename: branchesProv[1].originalFilename,
       },
     },
     queriedAt: now.toISOString(),

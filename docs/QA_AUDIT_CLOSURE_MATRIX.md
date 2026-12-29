@@ -5,7 +5,7 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | QA | Estado | Evidencia o pendiente actual |
 |---|---|---|
 | 001 | CERRADO | El endpoint web de pairing fue eliminado; devuelve 404. Vinculación solo por infraestructura. |
-| 002 | DOCUMENTADO | Autorización cerrada (`WAREHOUSE_OPERATOR`). Decisión del usuario 2026-12-28: dejar la carga manual como está y revisarla con Lorenzo. Evidencia: el pipeline automático alimenta `stock_levels_raw` del depósito a diario (1.084 artículos con saldo positivo en branch 1 al 2026-12-26); las 21 cargas manuales en producción escriben snapshots huérfanos que no alimentan la reposición y el texto "las existencias quedaron actualizadas" es engañoso. Pendiente con Lorenzo: confirmar si la carga manual debe eliminarse, conectarse al stock vivo o reetiquetarse. |
+| 002 | CERRADO | Decisión de Lorenzo 2026-12-28: eliminada la carga manual — el pipeline automático diario es la fuente única de stock. Eliminados página `/deposit/upload`, API `/api/snapshots`, parser, política `canManageDepotStock` y tarjeta del dashboard. Frescura del bot ahora usa exclusivamente `MAX(stock_levels_raw.source_seen_at)`. Tablas `stock_snapshots*` permanecen como archivo histórico. Razón original (corregir stocks negativos/raros del automático) anotada por si se retoma con otro diseño. |
 | 003 | CERRADO | Logout revoca todas las sesiones mediante `session_invalidated_at` e `iat`. |
 | 004 | CERRADO | El remitente se autoriza antes de descargar/transcribir audio; test `qa004-audio-auth`. |
 | 005 | CERRADO | Pedidos usan organización de sesión; bot exige `DASHBOARD_ORGANIZATION_ID` sin fallback. |

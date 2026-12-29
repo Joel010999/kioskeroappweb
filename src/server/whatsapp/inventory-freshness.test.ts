@@ -47,19 +47,10 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
   });
 
   describe("1. Determinación de Fuente y Frescura en Tiempo Real para Depósito", () => {
-    it("identifica Depósito como LIVE_SYNC y CURRENT cuando la conexión en tiempo real (stock_levels_raw) está actualizada", async () => {
+    it("identifica Depósito como LIVE_SYNC y CURRENT usando exclusivamente la sincronización automática", async () => {
+      const queriedSql: string[] = [];
       vi.mocked(query).mockImplementation(async (sql: string) => {
-        if (sql.includes("stock_snapshots")) {
-          return {
-            rows: [
-              {
-                id: "11",
-                uploaded_at: "2026-10-16T19:22:18.674Z", // Old snapshot for reference
-                original_filename: "STOCK DEPO 16-10.xlsx",
-              },
-            ],
-          } as any;
-        }
+        queriedSql.push(sql);
         if (sql.includes("stock_levels_raw") && sql.includes("MAX(sl.source_seen_at)")) {
           return {
             rows: [
@@ -79,15 +70,14 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
       expect(prov.freshnessLevel).toBe("CURRENT");
       expect(prov.totalItems).toBe(3489);
       expect(prov.ageHours).toBeCloseTo(0.5, 1);
-      // Historical snapshot metadata is preserved for reference, not for stock
-      expect(prov.historicalSnapshot?.originalFilename).toBe("STOCK DEPO 16-10.xlsx");
+      // La frescura se resuelve con una sola consulta al pipeline automático:
+      // no hay consulta auxiliar a archivos históricos de stock.
+      expect(queriedSql).toHaveLength(1);
+      expect(queriedSql[0]).toContain("MAX(sl.source_seen_at)");
     });
 
     it("identifica Depósito como OUTDATED si la última sincronización en tiempo real tiene demora", async () => {
       vi.mocked(query).mockImplementation(async (sql: string) => {
-        if (sql.includes("stock_snapshots")) {
-          return { rows: [] } as any;
-        }
         if (sql.includes("stock_levels_raw") && sql.includes("MAX(sl.source_seen_at)")) {
           return {
             rows: [
@@ -117,10 +107,10 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
     });
   });
 
-  describe("2. Caso Real: Velas Lunares (Art. 117, 139, 141, 142, 143) en Tiempo Real vs. Excel del 16/10", () => {
-    it("utiliza el stock en tiempo real (stock_levels_raw branch_id 1) y NO el snapshot antiguo del Excel", async () => {
+  describe("2. Caso Real: Velas Lunares (Art. 117, 139, 141, 142, 143) en Tiempo Real vs. archivo histórico del 16/10", () => {
+    it("utiliza el stock en tiempo real (stock_levels_raw branch_id 1) y NO la carga histórica del Excel", async () => {
       // Mock database setup:
-      // In Excel snapshot 11 (16/10/2026): Art 139 had 4 units.
+      // In the historical Excel upload (16/10/2026): Art 139 had 4 units.
       // In real-time stock_levels_raw: Art 139 is 0 units (AGOTADO)!
       vi.mocked(query).mockImplementation(async (sql: string) => {
         if (sql.includes("products_raw") && sql.includes("article_id = $2")) {
@@ -132,18 +122,6 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
                 brand: null,
                 rubro: "Cotillón",
                 bulto: null,
-              },
-            ],
-          } as any;
-        }
-
-        if (sql.includes("stock_snapshots")) {
-          return {
-            rows: [
-              {
-                id: "11",
-                uploaded_at: "2026-10-16T19:22:18.674Z",
-                original_filename: "STOCK DEPO 16-10.xlsx",
               },
             ],
           } as any;
@@ -173,7 +151,7 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
       expect(result.items.length).toBe(1);
       const velaRosa = result.items[0];
 
-      // Verification: must reflect real-time stock (0), NOT 4 from snapshot!
+      // Verification: must reflect real-time stock (0), NOT 4 from the historical file!
       expect(velaRosa.articleId).toBe(139);
       expect(velaRosa.stockDepot).toBe(0); // 0 in real-time!
       expect(velaRosa.stockCentro).toBe(6);
@@ -201,18 +179,6 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
                 brand: null,
                 rubro: "Cotillón",
                 bulto: null,
-              },
-            ],
-          } as any;
-        }
-
-        if (sql.includes("stock_snapshots")) {
-          return {
-            rows: [
-              {
-                id: "11",
-                uploaded_at: "2026-10-16T19:22:18.674Z",
-                original_filename: "STOCK DEPO 16-10.xlsx",
               },
             ],
           } as any;
@@ -247,8 +213,8 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
     });
   });
 
-  describe("3. Detección de Regresiones hacia Snapshots Históricos", () => {
-    it("NUNCA recurre silenciosamente al Excel si la conexión en tiempo real de Depósito falla", async () => {
+  describe("3. Detección de regresiones hacia archivos históricos", () => {
+    it("NUNCA recurre silenciosamente a un archivo histórico si la conexión en tiempo real de Depósito falla", async () => {
       vi.mocked(query).mockImplementation(async (sql: string) => {
         if (sql.includes("products_raw") && sql.includes("article_id = $2")) {
           return {
@@ -256,19 +222,6 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
               {
                 article_id: 117,
                 description: "Velas Lunares Negra X10",
-              },
-            ],
-          } as any;
-        }
-
-        // Snapshot exists with 4 units:
-        if (sql.includes("stock_snapshots")) {
-          return {
-            rows: [
-              {
-                id: "11",
-                uploaded_at: "2026-10-16T19:22:18.674Z",
-                original_filename: "STOCK DEPO 16-10.xlsx",
               },
             ],
           } as any;
@@ -285,7 +238,7 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
       const result = await queryProductStock({ articleId: 117 }, "ALL");
       const item = result.items[0];
 
-      // Must be null, NOT the 4 units from Excel snapshot!
+      // Must be null, NOT the 4 units from the historical Excel file!
       expect(item.stockDepot).toBeNull();
       expect(item.isDepotCurrent).toBe(false);
 
@@ -356,10 +309,9 @@ describe("Auditoría Crítica de Inventario: Conexión en Tiempo Real de Depósi
         }
 
         if (sql.includes("WITH depot_stock AS")) {
-          // Verify that SQL queries stock_levels_raw for branch 1, NOT stock_snapshot_items!
+          // Verify that SQL queries the automatic pipeline for branch 1.
           expect(sql).toContain("FROM stock_levels_raw sl");
           expect(sql).toContain("sl.branch_id = 1");
-          expect(sql).not.toContain("stock_snapshot_items");
 
           return {
             rows: [

@@ -431,35 +431,6 @@ describe("Excel Export Module", () => {
       const rows = xlsx.utils.sheet_to_json<any[]>(ws, { header: 1 });
       expect(rows[0][0]).toContain("PRODUCTOS FILTRADOS (GOLOSINAS)");
     });
-
-    it("preserves exact compatibility with original depot stock Excel parser", async () => {
-      const { parseDepotStockExcel } = await import("@/server/deposit/excel");
-
-      // Build simulated depot excel with columns [id, descripcion, stock]
-      const wsData = [
-        ["idarti", "descripcion", "saldo"],
-        [101, "ALFAJOR TRIPLE", 150],
-        [202, "GASEOSA COLA", 80],
-        ["CABECERA_IGNORADA", null, null],
-      ];
-      const ws = xlsx.utils.aoa_to_sheet(wsData);
-      const wb = xlsx.utils.book_new();
-      xlsx.utils.book_append_sheet(wb, ws, "Stock");
-      const buf = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
-
-      const parsed = parseDepotStockExcel(buf);
-      expect(parsed).toHaveLength(2);
-      expect(parsed[0]).toEqual({
-        articleId: 101,
-        description: "ALFAJOR TRIPLE",
-        stock: 150,
-      });
-      expect(parsed[1]).toEqual({
-        articleId: 202,
-        description: "GASEOSA COLA",
-        stock: 80,
-      });
-    });
   });
 
   describe("resolveBranchStockHeader", () => {

@@ -1,3 +1,9 @@
+# Actualizaciones — eliminación de la carga manual de stock de depósito
+
+Cambio implementado en la rama `desarrollo`. **No está desplegado** en ningún ambiente todavía.
+
+- **Decisión de Lorenzo — el pipeline automático es la única fuente de stock de depósito**: se eliminaron la pantalla `/deposit/upload`, el API `/api/snapshots` y el parser Excel exclusivo de esa carga. La manual nunca se usó como fuente operativa vigente; desde este cambio, el stock se alimenta solo de la sincronización diaria automática (`stock_levels_raw`). El indicador de frescura del bot/auditoría ya no consulta cargas manuales: usa `MAX(stock_levels_raw.source_seen_at)` por sucursal (con los fallbacks automáticos existentes de `sources.last_seen_at` y `stock_movements_raw.received_at`). Las tablas `stock_snapshots`/`stock_snapshot_items` permanecen en la base como archivo histórico de las 21 cargas; no se creó ninguna migración destructiva.
+
 # Actualizaciones — cierre de auditoría (legacy y rate limiting persistente)
 
 Cambios implementados en la rama `desarrollo`. **No están desplegados** en ningún ambiente todavía.

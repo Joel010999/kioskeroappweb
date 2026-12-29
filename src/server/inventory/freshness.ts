@@ -2,17 +2,9 @@ import { query } from "@/server/db/client";
 
 export const SERVER_TIMEZONE = "America/Argentina/Buenos_Aires";
 export const DEFAULT_POS_FRESHNESS_HOURS = 24;
-export const DEFAULT_DEPOT_SNAPSHOT_HOURS = 48;
 
 export type FreshnessLevel = "CURRENT" | "OUTDATED" | "NO_DATA" | "UNAVAILABLE";
-export type SourceType = "LIVE_SYNC" | "EXCEL_SNAPSHOT";
-
-export type HistoricalSnapshotMeta = {
-  snapshotId: number;
-  uploadedAt: string;
-  originalFilename: string;
-  ageHours: number | null;
-};
+export type SourceType = "LIVE_SYNC";
 
 export type BranchProvenance = {
   branchId: number;
@@ -23,11 +15,6 @@ export type BranchProvenance = {
   ageHours: number | null;
   totalItems?: number;
   queriedAt: string;
-  // Optional historical snapshot metadata for Depósito (reference only, never live stock)
-  historicalSnapshot?: HistoricalSnapshotMeta | null;
-  // Deprecated backwards-compatibility fields (pointing to historical snapshot if any)
-  originalFilename?: string | null;
-  snapshotId?: number;
 };
 
 export type StockVerificationStatus =
@@ -132,10 +119,8 @@ export function getBranchName(branchId: number): "Centro" | "Jardín" | "Depósi
 
 /**
  * Queries and evaluates the true source of truth and data freshness for a given branch.
- * ALL branches (Depósito = 1, Centro = 2, Jardín = 3) are connected via real-time synchronization
- * into stock_levels_raw.
- * For Depósito (branch 1), historical Excel snapshots are also tracked as informational metadata,
- * but NEVER replace or override the live connection.
+ * ALL branches (Depósito = 1, Centro = 2, Jardín = 3) are fed exclusively by the
+ * automatic synchronization pipeline into stock_levels_raw.
  */
 export async function getBranchProvenance(
   branchId: number,
@@ -146,36 +131,6 @@ export async function getBranchProvenance(
   const queriedAt = now.toISOString();
   const thresholdHours =
     Number(process.env.POS_FRESHNESS_MAX_HOURS) || DEFAULT_POS_FRESHNESS_HOURS;
-
-  // For Depósito (branch 1), check if there is an informational historical Excel snapshot
-  let historicalSnapshot: HistoricalSnapshotMeta | null = null;
-  if (branchId === 1) {
-    try {
-      const snapRes = await query<{
-        id: string;
-        uploaded_at: string;
-        original_filename: string;
-      }>(
-        `SELECT id, uploaded_at, original_filename
-         FROM stock_snapshots
-         WHERE organization_id = $1 AND status = 'PROCESSED'
-         ORDER BY uploaded_at DESC
-         LIMIT 1`,
-        [orgId]
-      );
-      if (snapRes.rows && snapRes.rows.length > 0) {
-        const snap = snapRes.rows[0];
-        historicalSnapshot = {
-          snapshotId: Number(snap.id),
-          uploadedAt: snap.uploaded_at,
-          originalFilename: snap.original_filename,
-          ageHours: calculateAgeHours(snap.uploaded_at, now),
-        };
-      }
-    } catch {
-      // Non-blocking: snapshot metadata is strictly secondary
-    }
-  }
 
   // Primary source of truth for ALL branches: live sync in stock_levels_raw
   try {
@@ -231,9 +186,6 @@ export async function getBranchProvenance(
         freshnessLevel: "NO_DATA",
         ageHours: null,
         queriedAt,
-        historicalSnapshot,
-        originalFilename: historicalSnapshot?.originalFilename,
-        snapshotId: historicalSnapshot?.snapshotId,
       };
     }
 
@@ -249,9 +201,6 @@ export async function getBranchProvenance(
       ageHours,
       totalItems: Number(levelRes.rows[0]?.row_count || 0),
       queriedAt,
-      historicalSnapshot,
-      originalFilename: historicalSnapshot?.originalFilename,
-      snapshotId: historicalSnapshot?.snapshotId,
     };
   } catch {
     return {
@@ -262,9 +211,6 @@ export async function getBranchProvenance(
       freshnessLevel: "UNAVAILABLE",
       ageHours: null,
       queriedAt,
-      historicalSnapshot,
-      originalFilename: historicalSnapshot?.originalFilename,
-      snapshotId: historicalSnapshot?.snapshotId,
     };
   }
 }
@@ -303,7 +249,6 @@ export function logInventoryAudit(params: {
       status: string;
       sourceUpdatedAt?: string | null;
       isCurrent: boolean;
-      originalFilename?: string | null;
     }
   >;
   queriedAt?: string;

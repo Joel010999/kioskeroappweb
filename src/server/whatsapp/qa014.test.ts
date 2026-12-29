@@ -10,12 +10,11 @@ vi.mock("@/server/inventory/freshness", () => ({
   getBranchProvenance: vi.fn().mockResolvedValue({
     freshnessLevel: "CURRENT",
     lastUpdatedAt: "2026-11-20T10:00:00Z",
-    originalFilename: "stock.xlsx",
   }),
   getAllBranchesProvenance: vi.fn().mockResolvedValue({
-    1: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z", originalFilename: "dep.xlsx" },
-    2: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z", originalFilename: "cen.xlsx" },
-    3: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z", originalFilename: "jar.xlsx" },
+    1: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z" },
+    2: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z" },
+    3: { freshnessLevel: "CURRENT", lastUpdatedAt: "2026-11-20T10:00:00Z" },
   }),
   getServerTime: vi.fn().mockReturnValue(new Date("2026-11-21T12:00:00Z")),
   logInventoryAudit: vi.fn(),

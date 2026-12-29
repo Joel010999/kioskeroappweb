@@ -10,7 +10,7 @@ button,input,select { font:inherit; } button { cursor:pointer; } button:disabled
 .dashboard-action-head h2 { margin:0; font-size:1.05rem; font-weight:780; letter-spacing:-.02em; color:var(--ink); }
 .dashboard-action-head p { margin:0; font-size:.8rem; color:var(--muted); }
 .dashboard-action-grid { display:grid; gap:1rem; }
-.dashboard-action-grid.warehouse-grid { grid-template-columns:repeat(2,1fr); }
+.dashboard-action-grid.warehouse-grid { grid-template-columns:1fr; }
 .dashboard-action-grid.pv-grid { grid-template-columns:repeat(4,1fr); }
 @media (max-width:1280px) { .dashboard-action-grid.pv-grid { grid-template-columns:repeat(2,1fr); } }
 .action-card { display:flex; flex-direction:column; justify-content:space-between; padding:1.15rem 1.25rem; border-radius:10px; border:1px solid var(--line); background:#fbfcfe; text-decoration:none; color:inherit; transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease; position:relative; overflow:hidden; }
@@ -450,67 +450,6 @@ button,input,select { font:inherit; } button { cursor:pointer; } button:disabled
   gap: 0.75rem;
   padding-top: 0.8rem;
   border-top: 1px solid #e2e8f0;
-}
-
-/* Deposit Upload & Single Task Layouts */
-.deposit-upload-wrap {
-  max-width: 680px;
-  margin: 1.5rem auto 3.5rem;
-  width: 100%;
-}
-.deposit-upload-card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 2.2rem;
-  box-shadow: var(--shadow);
-  display: grid;
-  gap: 1.5rem;
-}
-.deposit-upload-card.success-card {
-  text-align: center;
-  justify-items: center;
-}
-.deposit-upload-icon-circle {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: var(--mint-soft);
-  color: var(--mint);
-  display: grid;
-  place-items: center;
-}
-.deposit-upload-details {
-  background: #f8fafc;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 1.1rem 1.35rem;
-  text-align: left;
-  display: grid;
-  gap: 0.5rem;
-  font-size: 0.88rem;
-  width: 100%;
-  box-sizing: border-box;
-}
-.deposit-upload-field label {
-  display: block;
-  font-size: 0.86rem;
-  font-weight: 750;
-  color: var(--ink);
-  margin-bottom: 0.5rem;
-}
-.deposit-upload-field input[type="file"] {
-  width: 100%;
-  border: 1.5px dashed #cbd5e1;
-  border-radius: 8px;
-  padding: 1.25rem;
-  background: #f8fafc;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-.deposit-upload-field input[type="file"]:hover {
-  border-color: var(--violet);
-  background: #fdfdfe;
 }
 
 /* Negative Stock Replenishment Alerts */
