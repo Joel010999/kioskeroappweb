@@ -19,7 +19,7 @@ describe("operational navigation", () => {
 
   it("shows the warehouse inbox without PV-only navigation", () => {
     const links = navigationForRole("WAREHOUSE").map((item) => item.href);
-    expect(links).toContain("/orders/warehouse");
+    expect(links).toEqual(["/dashboard", "/orders/warehouse"]);
     expect(links).not.toContain("/replenishment");
     expect(links).not.toContain("/base-stock");
     expect(links).not.toContain("/supply-rules");

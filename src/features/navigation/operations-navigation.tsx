@@ -18,7 +18,6 @@ const navigationByRole: Record<NavigationRole, NavigationItem[]> = {
   ],
   WAREHOUSE: [
     { href: "/dashboard", label: "Resumen" },
-    { href: "/deposit/upload", label: "Cargar Stock Depósito" },
     { href: "/orders/warehouse", label: "Operación de depósito" },
   ],
 };

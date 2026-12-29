@@ -21,7 +21,6 @@ vi.mock("./queries", () => ({
         stockCentro: 24,
         stockJardin: 12,
         stockDepot: 120,
-        depotSnapshotDate: "2026-09-18T10:00:00Z",
       },
     ],
     totalFound: 1,

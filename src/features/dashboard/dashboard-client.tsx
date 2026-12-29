@@ -39,7 +39,7 @@ function periodFor(key: string): Period {
   }
 }
 
-function Icon({ name, size = 18 }: { name: "refresh" | "calendar" | "trend" | "box" | "pulse" | "search" | "arrow" | "attention" | "truck" | "upload" | "cart" | "sliders"; size?: number }) {
+function Icon({ name, size = 18 }: { name: "refresh" | "calendar" | "trend" | "box" | "pulse" | "search" | "arrow" | "attention" | "truck" | "cart" | "sliders"; size?: number }) {
   const paths = {
     refresh: <><path d="M20 11a8 8 0 1 0 2.1 5.4" /><path d="M20 4v7h-7" /></>,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
@@ -50,7 +50,6 @@ function Icon({ name, size = 18 }: { name: "refresh" | "calendar" | "trend" | "b
     arrow: <path d="m9 18 6-6-6-6" />,
     attention: <><path d="M12 3 2.8 20h18.4L12 3Z" /><path d="M12 9v4M12 17h.01" /></>,
     truck: <><rect x="1" y="4" width="14" height="12" rx="1.5" /><path d="M15 8h4l3 3.5V16h-7V8z" /><circle cx="5.5" cy="18.5" r="2" /><circle cx="18.5" cy="18.5" r="2" /></>,
-    upload: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></>,
     cart: <><circle cx="9" cy="20" r="1.5" /><circle cx="18" cy="20" r="1.5" /><path d="M1 1h4l2.5 12h11.5l2-8H5.5" /></>,
     sliders: <><line x1="4" y1="21" x2="4" y2="14" /><line x1="4" y1="10" x2="4" y2="3" /><line x1="12" y1="21" x2="12" y2="12" /><line x1="12" y1="8" x2="12" y2="3" /><line x1="20" y1="21" x2="20" y2="16" /><line x1="20" y1="12" x2="20" y2="3" /><circle cx="4" cy="12" r="2" /><circle cx="12" cy="6" r="2" /><circle cx="20" cy="14" r="2" /></>,
   };
@@ -131,7 +130,7 @@ export function DashboardClient({ branchName, warehouse }: { branchName: string;
     <section className="dashboard-action-section" aria-label="Operaciones principales">
       <div className="dashboard-action-head">
         <h2>Operaciones del sistema</h2>
-        <p>{warehouse ? "Gestión de pedidos de sucursales y actualización de stock" : "Reposición de mercadería y seguimiento de solicitudes"}</p>
+        <p>{warehouse ? "Gestión y despacho de pedidos de sucursales" : "Reposición de mercadería y seguimiento de solicitudes"}</p>
       </div>
       <div className={`dashboard-action-grid ${warehouse ? "warehouse-grid" : "pv-grid"}`}>
         {warehouse ? (
@@ -147,19 +146,6 @@ export function DashboardClient({ branchName, warehouse }: { branchName: string;
               </div>
               <div className="action-card-footer">
                 <span className="action-card-btn">Abrir Bandeja de Operación <Icon name="arrow" size={14} /></span>
-              </div>
-            </a>
-            <a className="action-card action-card-secondary" href="/deposit/upload">
-              <div className="action-card-top">
-                <span className="action-card-tag">Inventario oficial</span>
-                <span className="action-card-icon"><Icon name="upload" size={20} /></span>
-              </div>
-              <div className="action-card-body">
-                <h3>Cargar Stock Depósito</h3>
-                <p>Subir la planilla Excel con los saldos actualizados del depósito para sincronizar disponibilidad con los PVs.</p>
-              </div>
-              <div className="action-card-footer">
-                <span className="action-card-btn">Subir reporte Excel <Icon name="arrow" size={14} /></span>
               </div>
             </a>
           </>
