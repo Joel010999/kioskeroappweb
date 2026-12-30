@@ -1,3 +1,9 @@
+# Actualizaciones — regla de cancelación de pedidos (QA-051)
+
+Cambio implementado en la rama `desarrollo`. **No está desplegado** en ningún ambiente todavía.
+
+- **QA-051 — cancelación solo en borrador o confirmado (regla confirmada por Mónica/Lorenzo)**: un pedido puede cancelarse únicamente mientras está en `DRAFT` o `CONFIRMED`. Una vez que depósito comienza la preparación (`IN_PREPARATION`) — y en cualquier estado posterior (`PREPARED`, `PARTIALLY_PREPARED`, `DISPATCHED`, `PARTIALLY_RECEIVED`, `COMPLETED`) — la cancelación está prohibida porque el trabajo de armado ya empezó y no se tira. La máquina de estados ya rechazaba esas transiciones, pero el operario recibía un error técnico en inglés ("Transition from IN_PREPARATION to CANCELLED is not allowed."); ahora el rechazo llega como 400 con un mensaje claro según el estado: "El pedido ya está en preparación en el depósito y no puede cancelarse.", "El pedido ya fue despachado por el depósito y no puede cancelarse.", etc. La UI ya era consistente con la regla (el botón Cancelar del detalle solo aparece en `DRAFT`/`CONFIRMED` para el PV origen, y depósito no ve cancelación desde QA-034) y queda verificada con tests de ruta, de transiciones y del flujo operativo end-to-end.
+
 # Actualizaciones — eliminación de la carga manual de stock de depósito
 
 Cambio implementado en la rama `desarrollo`. **No está desplegado** en ningún ambiente todavía.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canEditOrder, isOperationalQuantityValid, isValidQuantity, transitionEvent } from "./rules";
+import { canEditOrder, cancellationRejectionMessage, isOperationalQuantityValid, isValidQuantity, orderStatuses, transitionEvent } from "./rules";
 
 describe("order rules", () => {
   it("permits only the defined lifecycle transitions", () => {
@@ -13,6 +13,28 @@ describe("order rules", () => {
     expect(transitionEvent("DRAFT", "CANCELLED")).toBe("ORDER_CANCELLED");
     expect(transitionEvent("CONFIRMED", "CANCELLED")).toBe("ORDER_CANCELLED");
     expect(transitionEvent("IN_PREPARATION", "CANCELLED")).toBeNull();
+  });
+  it("QA-051: allows cancellation exclusively from DRAFT and CONFIRMED across the whole status matrix", () => {
+    // Regla confirmada por Mónica/Lorenzo: una vez que depósito comienza la preparación
+    // (IN_PREPARATION) — y en cualquier estado posterior — la cancelación está prohibida
+    // porque el trabajo de armado ya empezó y no se tira.
+    const cancellable = orderStatuses.filter((status) => transitionEvent(status, "CANCELLED") !== null);
+    expect(cancellable).toEqual(["DRAFT", "CONFIRMED"]);
+    const forbidden = orderStatuses.filter((status) => status !== "DRAFT" && status !== "CONFIRMED");
+    expect(forbidden.length).toBeGreaterThan(0);
+    for (const status of forbidden) expect(transitionEvent(status, "CANCELLED")).toBeNull();
+  });
+  it("QA-051: explains the cancellation rejection in clear Spanish per terminal state", () => {
+    expect(cancellationRejectionMessage("IN_PREPARATION")).toBe("El pedido ya está en preparación en el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("PARTIALLY_PREPARED")).toBe("El pedido ya está en preparación en el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("PREPARED")).toBe("El pedido ya está en preparación en el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("DISPATCHED")).toBe("El pedido ya fue despachado por el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("PARTIALLY_RECEIVED")).toBe("El pedido ya fue despachado por el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("RECEIVED_BY_WAREHOUSE")).toBe("El pedido ya fue recibido por el depósito y no puede cancelarse.");
+    expect(cancellationRejectionMessage("COMPLETED")).toBe("El pedido ya está completado y no puede cancelarse.");
+    expect(cancellationRejectionMessage("CANCELLED")).toBe("El pedido ya está cancelado.");
+    // Todo estado del ciclo tiene una explicación legible — nunca un mensaje técnico en inglés.
+    for (const status of orderStatuses) expect(cancellationRejectionMessage(status)).toMatch(/^El pedido/);
   });
   it("allows edits only in draft and validates quantities", () => {
     expect(canEditOrder("DRAFT")).toBe(true); expect(canEditOrder("CONFIRMED")).toBe(false);

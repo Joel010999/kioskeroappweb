@@ -849,6 +849,81 @@ describe("isolated operational replenishment flow", () => {
     expect(draft.status).toBe("CANCELLED");
   });
 
+  it("QA-051: cancela en DRAFT y CONFIRMED pero rechaza con mensaje claro desde IN_PREPARATION y DISPATCHED", async () => {
+    const fixture = setupFixture();
+
+    // CONFIRMED: todavía cancelable — depósito no empezó el armado.
+    const confirmed = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
+    await changeStatus(pv1Scope, confirmed.id, "CANCELLED", PV1_ACTOR);
+    expect(fixture.order(confirmed.id).status).toBe("CANCELLED");
+
+    // IN_PREPARATION: prohibido — el trabajo de armado ya empezó y no se tira.
+    const inPreparation = await confirmInternalReplenishment({
+      scope: pv1Scope,
+      depotSourceId: "depot",
+      planningDate: PLANNING_DATE,
+      items: [{ article_id: DEPOT_ARTICLE, requested_quantity: 90 }],
+      actorId: PV1_ACTOR,
+      idempotencyToken: "e2e-token-cancel-in-preparation",
+    });
+    await changeStatus(warehouseScope, Number(inPreparation.id), "IN_PREPARATION", WAREHOUSE_ACTOR);
+    await expect(
+      changeStatus(pv1Scope, Number(inPreparation.id), "CANCELLED", PV1_ACTOR),
+    ).rejects.toThrow("El pedido ya está en preparación en el depósito y no puede cancelarse.");
+    expect(fixture.order(Number(inPreparation.id)).status).toBe("IN_PREPARATION");
+    expect(
+      fixture.eventsFor(Number(inPreparation.id)).some((event) => event.eventType === "ORDER_CANCELLED"),
+    ).toBe(false);
+
+    // DISPATCHED: prohibido — la mercadería ya salió del depósito.
+    const dispatched = await confirmInternalReplenishment({
+      scope: pv1Scope,
+      depotSourceId: "depot",
+      planningDate: PLANNING_DATE,
+      items: [{ article_id: DEPOT_ARTICLE, requested_quantity: 90 }],
+      actorId: PV1_ACTOR,
+      idempotencyToken: "e2e-token-cancel-dispatched",
+    });
+    const dispatchedOrder = fixture.order(Number(dispatched.id));
+    const [dispatchedItem] = fixture.itemsFor(dispatchedOrder.id);
+    await changeStatus(warehouseScope, dispatchedOrder.id, "IN_PREPARATION", WAREHOUSE_ACTOR);
+    await updateOperationalQuantity(warehouseScope, dispatchedOrder.id, dispatchedItem.id, "prepared_quantity", 90, WAREHOUSE_ACTOR);
+    await fulfillOrder(warehouseScope, dispatchedOrder.id, "dispatched_quantity", [{ itemId: dispatchedItem.id, quantity: 90 }], WAREHOUSE_ACTOR);
+    expect(dispatchedOrder.status).toBe("DISPATCHED");
+    await expect(
+      changeStatus(pv1Scope, dispatchedOrder.id, "CANCELLED", PV1_ACTOR),
+    ).rejects.toThrow("El pedido ya fue despachado por el depósito y no puede cancelarse.");
+    expect(dispatchedOrder.status).toBe("DISPATCHED");
+
+    // DRAFT: cancelable — todavía no se confirmó ningún trabajo.
+    const draft = fixture.seedDraft(pv1Scope);
+    await changeStatus(pv1Scope, draft.id, "CANCELLED", PV1_ACTOR);
+    expect(draft.status).toBe("CANCELLED");
+  });
+
+  it("QA-051: rechaza la cancelación desde cualquier estado posterior a CONFIRMED con mensaje legible", async () => {
+    const fixture = setupFixture();
+    const expectations: Array<[OrderStatus, string]> = [
+      ["RECEIVED_BY_WAREHOUSE", "El pedido ya fue recibido por el depósito y no puede cancelarse."],
+      ["IN_PREPARATION", "El pedido ya está en preparación en el depósito y no puede cancelarse."],
+      ["PARTIALLY_PREPARED", "El pedido ya está en preparación en el depósito y no puede cancelarse."],
+      ["PREPARED", "El pedido ya está en preparación en el depósito y no puede cancelarse."],
+      ["DISPATCHED", "El pedido ya fue despachado por el depósito y no puede cancelarse."],
+      ["PARTIALLY_RECEIVED", "El pedido ya fue despachado por el depósito y no puede cancelarse."],
+      ["COMPLETED", "El pedido ya está completado y no puede cancelarse."],
+      ["CANCELLED", "El pedido ya está cancelado."],
+    ];
+    for (const [status, message] of expectations) {
+      const seeded = fixture.seedDraft(pv1Scope);
+      // Los estados operativos posteriores no tienen transición de entrada en el flujo
+      // actual (son parte del ciclo de vida del schema) — se siembra el pedido directamente
+      // en cada estado para verificar el rechazo de la cancelación.
+      seeded.status = status;
+      await expect(changeStatus(pv1Scope, seeded.id, "CANCELLED", PV1_ACTOR)).rejects.toThrow(message);
+      expect(seeded.status).toBe(status);
+    }
+  });
+
   it("QA-051: permite un segundo pedido en la misma semana con un nuevo intento de confirmación", async () => {
     const fixture = setupFixture();
     const first = await confirmDepotOrder(pv1Scope, PV1_ACTOR);
