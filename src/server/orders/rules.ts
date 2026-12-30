@@ -21,6 +21,32 @@ export function transitionEvent(from: OrderStatus, to: OrderStatus): OrderEventT
   return transitions[from][to] ?? null;
 }
 
+// QA-051 (regla de cancelación confirmada por Mónica/Lorenzo): un pedido solo puede
+// cancelarse en DRAFT o CONFIRMED — la tabla de transiciones de arriba ya lo impone.
+// Una vez que depósito comienza la preparación el trabajo de armado ya empezó y no se
+// tira. Esta función produce el mensaje claro en español que ve el operario cuando el
+// rechazo llega desde cualquier estado posterior; nunca se invoca para DRAFT/CONFIRMED
+// porque desde esos estados la cancelación sí es válida.
+export function cancellationRejectionMessage(status: OrderStatus): string {
+  switch (status) {
+    case "RECEIVED_BY_WAREHOUSE":
+      return "El pedido ya fue recibido por el depósito y no puede cancelarse.";
+    case "IN_PREPARATION":
+    case "PARTIALLY_PREPARED":
+    case "PREPARED":
+      return "El pedido ya está en preparación en el depósito y no puede cancelarse.";
+    case "DISPATCHED":
+    case "PARTIALLY_RECEIVED":
+      return "El pedido ya fue despachado por el depósito y no puede cancelarse.";
+    case "COMPLETED":
+      return "El pedido ya está completado y no puede cancelarse.";
+    case "CANCELLED":
+      return "El pedido ya está cancelado.";
+    default:
+      return "El pedido no puede cancelarse en su estado actual.";
+  }
+}
+
 export function canEditOrder(status: OrderStatus) { return status === "DRAFT"; }
 
 export function isValidQuantity(value: unknown): value is number {

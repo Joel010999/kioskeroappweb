@@ -54,7 +54,7 @@ Fuente: `INFORME_FINAL_AUDITORIA.pdf` del 21/12/2026. Esta matriz compara cada f
 | 048 | CERRADO | Navegación y targets táctiles corregidos; filenames seguros, meses bisiestos y día de planificación derivados del calendario. |
 | 049 | CERRADO | Pedidos pendientes descuentan por estado, remanente y sucursal. |
 | 050 | CERRADO | `base_stock` es piso `MAX(demanda, base_stock)`; cero significa piso cero, no “no pedir”. |
-| 051 | PARCIAL | Múltiples pedidos y duplicados Excel están cerrados; cancelar `IN_PREPARATION` sigue sin definición/implementación. |
+| 051 | CERRADO | Múltiples pedidos y duplicados Excel cerrados. Cancelación: solo DRAFT/CONFIRMED (regla confirmada — respuesta A); desde IN_PREPARATION o posterior el backend rechaza con mensaje claro en español vía 400 ("El pedido ya está en preparación en el depósito y no puede cancelarse."), la UI solo muestra cancelar en estados cancelables y la confirmación explícita se mantiene. Tests exhaustivos de matriz de estados, ruta y flujo e2e. |
 | 052 | CERRADO | No-mercadería y overrides cerrados; módulos legacy `/orders/suggestions` y `/workspaces` eliminados del build. Excel de revisión manual existe. |
 
 ## Conteo inicial

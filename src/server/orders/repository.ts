@@ -3,7 +3,7 @@ import { getSuggestions, type Suggestion } from "@/server/analytics/demand";
 import type { Scope } from "@/server/analytics/types";
 import { query, withTransaction } from "@/server/db/client";
 import { RequestValidationError } from "@/server/validation/request";
-import { canEditOrder, isOperationalQuantityValid, transitionEvent, type OrderEventType, type OrderStatus } from "./rules";
+import { canEditOrder, cancellationRejectionMessage, isOperationalQuantityValid, transitionEvent, type OrderEventType, type OrderStatus } from "./rules";
 import { resolveRubroName, compareByRubroAndProduct } from "@/server/catalog/rubros";
 import { resolveProductPresentation } from "@/server/catalog/presentations";
 
@@ -297,7 +297,7 @@ export async function removeItem(scope: Scope, orderId: number, itemId: number, 
 }
 
 export async function changeStatus(scope: Scope, orderId: number, next: OrderStatus, actorId?: string) {
-  return withTransaction(async (client) => { const current = await lockScopedOrder(client, scope, orderId); const event = transitionEvent(current.status, next); if (!event) throw new RequestValidationError(`Transition from ${current.status} to ${next} is not allowed.`); if (next === "CONFIRMED") { const count = await client.query<{ count: string }>("SELECT COUNT(*) AS count FROM order_items WHERE order_id=$1", [orderId]); if (Number(count.rows[0].count) === 0) throw new RequestValidationError("An order needs at least one item before confirmation."); }
+  return withTransaction(async (client) => { const current = await lockScopedOrder(client, scope, orderId); const event = transitionEvent(current.status, next); if (!event) { if (next === "CANCELLED") throw new RequestValidationError(cancellationRejectionMessage(current.status)); throw new RequestValidationError(`Transition from ${current.status} to ${next} is not allowed.`); } if (next === "CONFIRMED") { const count = await client.query<{ count: string }>("SELECT COUNT(*) AS count FROM order_items WHERE order_id=$1", [orderId]); if (Number(count.rows[0].count) === 0) throw new RequestValidationError("An order needs at least one item before confirmation."); }
     if (next === "IN_PREPARATION") { await client.query("UPDATE order_items SET approved_quantity=COALESCE(approved_quantity,requested_quantity), prepared_quantity=COALESCE(prepared_quantity,0) WHERE order_id=$1", [orderId]); }
     await client.query("UPDATE orders SET status=$1,updated_at=now(),confirmed_at=CASE WHEN $1='CONFIRMED' THEN now() ELSE confirmed_at END,confirmed_by=CASE WHEN $1='CONFIRMED' THEN $3 ELSE confirmed_by END,completed_at=CASE WHEN $1='COMPLETED' THEN now() ELSE completed_at END WHERE id=$2", [next, orderId, actorId ?? null]); await addEvent(client, orderId, event, {}, actorId); });
 }
